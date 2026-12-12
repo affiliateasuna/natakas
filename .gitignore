@@ -1,0 +1,16 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+# Cadangan data pengguna (jangan ikut ter-commit)
+natakas-cadangan*.json
+laporan-natakas*.csv
+
+# Lain-lain
+node_modules/
+*.log

@@ -1,0 +1,72 @@
+# NataKas 💰
+
+Aplikasi pencatatan uang gratis untuk semua orang — catat pemasukan, pengeluaran,
+dan transfer antar dompet, lalu lihat laporan arus kasmu. Dibuat sebagai website
+statis tanpa build step, jadi bisa langsung dipasang di GitHub Pages.
+
+## Fitur
+
+- **Beranda** — total saldo (bisa disembunyikan), kartu dompet, aksi cepat
+  Pemasukan/Pengeluaran/Transfer, ringkasan bulan ini, transaksi terbaru.
+- **Catat** — pengeluaran, pemasukan, dan transfer; chip nominal cepat
+  (+5rb s.d. +100rb), kategori siap pakai yang bisa dikelola (nama, warna, ikon),
+  judul/catatan, waktu yang bisa diubah. Transaksi bisa diedit dan dihapus,
+  saldo terkoreksi otomatis.
+- **Riwayat** — filter jenis dan dompet, terkelompok per tanggal.
+- **Dompet** — Cash, Bank (BCA, BRI, BNI, Mandiri, BSI, CIMB Niaga, Permata,
+  Danamon, Jenius, SeaBank, blu), dan E-wallet (DANA, OVO, GoPay, ShopeePay,
+  LinkAja), lengkap dengan saldo awal dan warna.
+- **Laporan** — periode bulan ini, 30 hari, tahun ini, atau custom; rincian per
+  kategori dengan bar proporsi; ekspor **CSV** dan **PDF** (lewat jendela cetak,
+  pilih "Simpan sebagai PDF").
+- **Kotak masuk** — pesan dan pengumuman dari sistem.
+- **Profil** — ubah nama, sembunyikan nominal, pengingat notifikasi, ulangi
+  tutorial, serta ekspor/impor cadangan data JSON.
+- **Tutorial interaktif** — panduan beranimasi untuk pengguna baru dengan
+  spotlight dan animasi tangan yang memandu action nyata sampai transaksi
+  pertama tersimpan. Bisa dilewati kapan pun dan diulang dari menu Profil.
+- Tampilan neo-brutalist yang responsif: sidebar di desktop, navigasi bawah
+  di HP. Format rupiah dan tanggal Indonesia (Asia/Jakarta).
+
+## Cara menjalankan lokal
+
+Tidak perlu install apa pun. Clone repo ini lalu buka `index.html` di browser,
+atau jalankan server statis sederhana:
+
+```bash
+python3 -m http.server 8000
+# buka http://localhost:8000
+```
+
+## Cara deploy ke GitHub Pages
+
+1. Push folder ini ke repository GitHub kamu.
+2. Buka **Settings → Pages** di repository tersebut.
+3. Pada **Build and deployment**, pilih **Deploy from a branch**, branch `main`,
+   folder `/ (root)`, lalu simpan.
+4. Tunggu sebentar, websitemu tayang di `https://<username>.github.io/<repo>/`.
+
+## Catatan data
+
+Versi publik ini menyimpan data **di localStorage browser masing-masing
+pengguna**, jadi setiap orang yang membuka website langsung bisa memakai
+dengan datanya sendiri, tanpa daftar dan tanpa server. Konsekuensinya:
+
+- Data tidak otomatis tersinkron antar perangkat/browser.
+- Menghapus data browser akan menghapus catatan — gunakan **Ekspor JSON** di
+  menu Profil untuk cadangan, dan **Impor JSON** untuk memindahkannya.
+- Sinkronisasi cloud multi-perangkat (misalnya login Google + database seperti
+  Supabase) membutuhkan backend dan belum termasuk di versi ini.
+
+## Struktur file
+
+```
+index.html   — kerangka halaman
+styles.css   — seluruh tampilan
+app.js       — logika aplikasi (state, halaman, tutorial)
+README.md    — dokumen ini
+```
+
+## Lisensi
+
+Bebas dipakai, diubah, dan dibagikan. Selamat mencatat! 💪
