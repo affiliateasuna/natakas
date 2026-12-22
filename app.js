@@ -365,6 +365,7 @@ let resetCatatForm = true;
 let catatPreset = { type: "out", editId: null };
 let riwayatFilter = { type: "all", wallet: "all", q: "" };
 let laporanState = { period: "month", wallet: "all", from: "", to: "" };
+let chartState = { metric: "saldo", days: 30 };
 
 function renderNav() {
   $("#sideNav").innerHTML = PAGES.map(p =>
@@ -464,6 +465,7 @@ function viewBeranda() {
     </div>
     <div class="balance-amount" id="balanceAmount">${rp(totalBalance())}</div>
     <div class="balance-meta"><span>${esc((name || "PENGGUNA NATAKAS").toUpperCase())}</span><span>${state.wallets.length} DOMPET</span></div>
+    ${sparklineHtml()}
     <div class="balance-strip" aria-label="Ringkasan ${monthLabel()}">
       <div><span>Pemasukan</span><strong>${rp(income)}</strong></div>
       <div><span>Pengeluaran</span><strong>${rp(expense)}</strong></div>
@@ -1584,6 +1586,7 @@ function viewLaporan() {
     <div class="card" style="margin:0"><div class="muted small">Selisih</div>
       <div class="trc" style="font-size:1.25rem;font-weight:900">${rp(d.income - d.expense)}</div></div>
   </div>
+  ${traderChartHtml()}
   <section class="card debt-report" aria-label="Hutang dan piutang pada periode ini">
     <div class="section-head"><h2 class="icon-line">${icon("handCoins")} Hutang, piutang & kredit barang</h2>
       <span class="muted small">Tidak masuk pemasukan/pengeluaran di atas</span></div>
@@ -1634,6 +1637,235 @@ function chart6MonthsHtml() {
       <div class="chart-val pos">${m.income ? fmtRibuan(m.income) : ""}</div>
       <div class="chart-val neg">${m.expense ? fmtRibuan(m.expense) : ""}</div>
     </div>`).join("")}</div>`;
+}
+/* ---------- grafik gaya trader ---------- */
+const CHART_RANGES = [["7","7H"],["30","30H"],["90","3B"],["180","6B"],["365","1T"]];
+const CHART_METRICS = [["saldo","Saldo"],["in","Pemasukan"],["out","Pengeluaran"],["net","Selisih"]];
+function rpShort(n) {
+  const a = Math.abs(n), s = n < 0 ? "-" : "";
+  const fmt = v => (Math.round(v * 10) / 10).toString().replace(".", ",").replace(/,0$/, "");
+  if (a >= 1e9) return s + fmt(a / 1e9) + " M";
+  if (a >= 1e6) return s + fmt(a / 1e6) + " jt";
+  if (a >= 1e3) return s + fmt(a / 1e3) + " rb";
+  return s + Math.round(a);
+}
+function chartDayKeys(days) {
+  const [y, m, d] = dayKey(new Date().toISOString()).split("-").map(Number);
+  const keys = [];
+  for (let i = days - 1; i >= 0; i--)
+    keys.push(new Date(Date.UTC(y, m - 1, d - i)).toISOString().slice(0, 10));
+  return keys;
+}
+function txEffectSaldo(t, walletId) {
+  if (t.type === "in") return (walletId === "all" || t.walletId === walletId) ? t.amount : 0;
+  if (t.type === "out") return (walletId === "all" || t.walletId === walletId) ? -t.amount : 0;
+  if (walletId === "all") return -(t.adminFee || 0);
+  let v = 0;
+  if (t.walletId === walletId) v -= t.amount + (t.adminFee || 0);
+  if (t.toWalletId === walletId) v += t.amount;
+  return v;
+}
+/* Saldo mengikuti uang yang benar-benar bergerak (termasuk hutang/piutang/kredit),
+   pemasukan/pengeluaran/selisih hanya transaksi biasa + biaya admin. */
+function chartSeries(metric, days, walletId) {
+  const keys = chartDayKeys(days);
+  if (metric === "net") {
+    const a = chartSeries("in", days, walletId), b = chartSeries("out", days, walletId);
+    return keys.map((k, i) => ({ key: k, value: a[i].value - b[i].value }));
+  }
+  const idx = new Map(keys.map((k, i) => [k, i]));
+  const perDay = new Array(days).fill(0);
+  let start = metric === "saldo"
+    ? state.wallets.filter(w => walletId === "all" || w.id === walletId)
+        .reduce((s, w) => s + (w.initial || 0), 0)
+    : 0;
+  for (const t of state.transactions) {
+    const k = dayKey(t.at), i = idx.get(k);
+    if (metric === "saldo") {
+      const eff = txEffectSaldo(t, walletId);
+      if (i === undefined) { if (k < keys[0]) start += eff; }
+      else perDay[i] += eff;
+    } else {
+      if (i === undefined || isDebtTx(t)) continue;
+      if (metric === "in" && t.type === "in" && (walletId === "all" || t.walletId === walletId))
+        perDay[i] += t.amount;
+      else if (metric === "out") {
+        if (t.type === "out" && (walletId === "all" || t.walletId === walletId)) perDay[i] += t.amount;
+        else if (t.type === "transfer" && (walletId === "all" || t.walletId === walletId))
+          perDay[i] += t.adminFee || 0;
+      }
+    }
+  }
+  if (metric === "saldo") {
+    let run = start;
+    return keys.map((k, i) => { run += perDay[i]; return { key: k, value: run }; });
+  }
+  return keys.map((k, i) => ({ key: k, value: perDay[i] }));
+}
+function smoothPath(pts) {
+  const f = n => n.toFixed(1);
+  if (pts.length < 3) return "M" + pts.map(p => `${f(p.x)},${f(p.y)}`).join(" L");
+  let d = `M${f(pts[0].x)},${f(pts[0].y)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1],
+          p3 = pts[Math.min(pts.length - 1, i + 2)];
+    d += ` C${f(p1.x + (p2.x - p0.x) / 6)},${f(p1.y + (p2.y - p0.y) / 6)}`
+       + ` ${f(p2.x - (p3.x - p1.x) / 6)},${f(p2.y - (p3.y - p1.y) / 6)} ${f(p2.x)},${f(p2.y)}`;
+  }
+  return d;
+}
+function traderChartHtml() {
+  return `<section class="card trader-card" aria-label="Grafik tren keuangan">
+    <div class="section-head"><h2 class="icon-line">${icon("chart")} Grafik tren</h2>
+      <span class="muted small">Sentuh grafik untuk lihat nilai per hari</span></div>
+    <div class="seg seg-sm" role="group" aria-label="Pilih data grafik" id="chartMetricSeg">
+      ${CHART_METRICS.map(([v, l]) => `<button type="button" data-chart-metric="${v}" class="${chartState.metric === v ? "active" : ""}" aria-pressed="${chartState.metric === v}">${l}</button>`).join("")}
+    </div>
+    <div class="chart-headline"><span class="chart-big" id="chartBig"></span><span class="chart-chg" id="chartChg"></span></div>
+    <div class="chart-wrap" id="chartWrap"></div>
+    <div class="seg seg-sm chart-ranges" role="group" aria-label="Rentang waktu grafik" id="chartRangeSeg">
+      ${CHART_RANGES.map(([v, l]) => `<button type="button" data-chart-days="${v}" class="${chartState.days === Number(v) ? "active" : ""}" aria-pressed="${chartState.days === Number(v)}">${l}</button>`).join("")}
+    </div>
+  </section>`;
+}
+function drawTraderChart(animate = true) {
+  const wrap = $("#chartWrap"); if (!wrap) return;
+  const metric = chartState.metric, days = chartState.days;
+  const data = chartSeries(metric, days, laporanState.wallet);
+  const W = Math.max(280, wrap.clientWidth || 320), H = W < 480 ? 215 : 255;
+  const padL = 6, padR = 54, padT = 16, padB = 28;
+  const iw = W - padL - padR, ih = H - padT - padB;
+  let min = Math.min(...data.map(d => d.value)), max = Math.max(...data.map(d => d.value));
+  if (metric !== "saldo") min = Math.min(min, 0);
+  if (max === min) { max += Math.max(1, Math.abs(max) * 0.05); min -= Math.max(1, Math.abs(min) * 0.05); }
+  const padV = (max - min) * 0.14; max += padV; min -= padV;
+  if (metric === "in" || metric === "out") min = Math.min(min, 0);
+  const X = i => padL + iw * (data.length === 1 ? 0.5 : i / (data.length - 1));
+  const Y = v => padT + ih * (1 - (v - min) / (max - min));
+  const pts = data.map((d, i) => ({ x: X(i), y: Y(d.value), key: d.key, value: d.value }));
+  const first = data[0].value, last = data[data.length - 1].value;
+  const up = metric === "out" ? false : metric === "in" ? true : last >= first;
+  const col = up ? "var(--green)" : "var(--red)";
+  const hide = state.profile.hideAmounts;
+  const grid = [0, 1, 2, 3].map(g => {
+    const v = min + (max - min) * g / 3, yy = Y(v);
+    return `<line x1="${padL}" x2="${padL + iw}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" class="chart-grid"/>
+      <text x="${padL + iw + 7}" y="${(yy + 4).toFixed(1)}" class="chart-axis">${hide ? "•••" : rpShort(v)}</text>`;
+  }).join("");
+  const zeroLine = min < 0 && max > 0
+    ? `<line x1="${padL}" x2="${padL + iw}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" class="chart-zero"/>` : "";
+  const labelIdx = [...new Set([0, Math.floor((data.length - 1) / 3), Math.floor(2 * (data.length - 1) / 3), data.length - 1])];
+  const xLabels = labelIdx.map(i => {
+    const d = new Date(data[i].key + "T12:00:00Z");
+    const txt = new Intl.DateTimeFormat("id-ID", { timeZone: "UTC", day: "numeric", month: "short" }).format(d);
+    const anchor = i === 0 ? "start" : i === data.length - 1 ? "end" : "middle";
+    return `<text x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="${anchor}" class="chart-axis">${txt}</text>`;
+  }).join("");
+  const line = smoothPath(pts);
+  const area = `${line} L${X(data.length - 1).toFixed(1)},${(padT + ih).toFixed(1)} L${X(0).toFixed(1)},${(padT + ih).toFixed(1)} Z`;
+  const lastPt = pts[pts.length - 1];
+  wrap.innerHTML = `
+  <svg class="trader-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"
+       aria-label="Grafik ${CHART_METRICS.find(m => m[0] === metric)[1]} ${days} hari terakhir, nilai terakhir ${rp(last)}">
+    <defs><linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" style="stop-color:${col};stop-opacity:.42"/>
+      <stop offset="100%" style="stop-color:${col};stop-opacity:.02"/>
+    </linearGradient></defs>
+    ${grid}${zeroLine}
+    <path d="${area}" fill="url(#chartGrad)" class="chart-area"/>
+    <path d="${line}" fill="none" style="stroke:${col}" class="chart-line"/>
+    <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="9" style="fill:${col}" class="chart-pulse"/>
+    <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="4.5" style="fill:${col}" class="chart-dot"/>
+    <g class="chart-cross" hidden>
+      <line y1="${padT}" y2="${padT + ih}" class="chart-cross-line"/>
+      <circle r="5.5" style="fill:${col}" class="chart-dot"/>
+    </g>
+    ${xLabels}
+    <rect class="chart-hit" x="0" y="0" width="${W}" height="${H}" fill="transparent"/>
+  </svg>
+  <div class="chart-tip" hidden></div>`;
+  const big = $("#chartBig"), chg = $("#chartChg");
+  const totalRange = data.reduce((s, d) => s + d.value, 0);
+  if (big) big.textContent = rp(metric === "saldo" ? last : totalRange);
+  if (chg) {
+    if (metric === "saldo") {
+      const diff = last - first;
+      const pct = first !== 0 ? Math.abs(diff / Math.abs(first) * 100) : null;
+      chg.className = "chart-chg " + (diff >= 0 ? "chg-up" : "chg-down");
+      chg.innerHTML = `${icon(diff >= 0 ? "arrowUpRight" : "arrowDownLeft")} ${hide ? "•••" : (diff >= 0 ? "+" : "−") + rpPlain(Math.abs(diff))}${pct !== null && !hide ? ` (${pct.toFixed(1).replace(".", ",")}%)` : ""}`;
+    } else {
+      chg.className = "chart-chg chg-avg";
+      chg.innerHTML = `${icon("chart")} rata-rata ${hide ? "•••" : rpPlain(Math.round(totalRange / days))}/hari`;
+    }
+  }
+  const lineEl = $(".chart-line", wrap);
+  if (animate && lineEl && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const len = lineEl.getTotalLength();
+    lineEl.style.strokeDasharray = len;
+    lineEl.style.strokeDashoffset = len;
+    lineEl.getBoundingClientRect();
+    lineEl.style.transition = "stroke-dashoffset .9s ease";
+    lineEl.style.strokeDashoffset = "0";
+    setTimeout(() => { lineEl.style.strokeDasharray = "none"; lineEl.style.transition = ""; }, 950);
+  }
+  const hit = $(".chart-hit", wrap), cross = $(".chart-cross", wrap), tip = $(".chart-tip", wrap);
+  const metricLabel = CHART_METRICS.find(m => m[0] === metric)[1];
+  const showAt = clientX => {
+    const r = wrap.getBoundingClientRect();
+    const px = (clientX - r.left) * (W / r.width);
+    let i = Math.round((px - padL) / iw * (data.length - 1));
+    i = Math.max(0, Math.min(data.length - 1, i));
+    const p = pts[i];
+    cross.hidden = false;
+    const cl = $(".chart-cross-line", cross), cd = $("circle", cross);
+    cl.setAttribute("x1", p.x); cl.setAttribute("x2", p.x);
+    cd.setAttribute("cx", p.x); cd.setAttribute("cy", p.y);
+    const d = new Date(p.key + "T12:00:00Z");
+    const tgl = new Intl.DateTimeFormat("id-ID", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(d);
+    tip.innerHTML = `<span class="chart-tip-date">${tgl}</span><strong>${metricLabel}: ${rp(p.value)}</strong>`;
+    tip.hidden = false;
+    const tipW = tip.offsetWidth;
+    const leftPx = p.x * (r.width / W);
+    tip.style.left = Math.max(2, Math.min(r.width - tipW - 2, leftPx - tipW / 2)) + "px";
+    tip.style.top = Math.max(2, p.y * (r.height / H) - tip.offsetHeight - 14) + "px";
+  };
+  const hideTip = () => { cross.hidden = true; tip.hidden = true; };
+  hit.addEventListener("pointerdown", e => { hit.setPointerCapture(e.pointerId); showAt(e.clientX); });
+  hit.addEventListener("pointermove", e => { if (e.pointerType === "mouse" || e.buttons) showAt(e.clientX); });
+  hit.addEventListener("pointerup", e => { if (e.pointerType !== "mouse") setTimeout(hideTip, 1600); });
+  hit.addEventListener("pointerleave", hideTip);
+  hit.addEventListener("pointercancel", hideTip);
+}
+let chartResizeTimer = null;
+window.addEventListener("resize", () => {
+  if (page !== "laporan") return;
+  clearTimeout(chartResizeTimer);
+  chartResizeTimer = setTimeout(() => drawTraderChart(false), 180);
+});
+function sparklineHtml() {
+  const data = chartSeries("saldo", 30, "all");
+  if (!state.transactions.length) return "";
+  let min = Math.min(...data.map(d => d.value)), max = Math.max(...data.map(d => d.value));
+  if (max === min) { max += 1; min -= 1; }
+  const W = 300, H = 56, pad = 4;
+  const pts = data.map((d, i) => ({
+    x: pad + (W - pad * 2) * i / (data.length - 1),
+    y: pad + (H - pad * 2) * (1 - (d.value - min) / (max - min)),
+  }));
+  const up = data[data.length - 1].value >= data[0].value;
+  const diff = data[data.length - 1].value - data[0].value;
+  const hide = state.profile.hideAmounts;
+  return `<div class="spark-row">
+    <svg class="spark-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+      <defs><linearGradient id="sparkGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity=".45"/>
+        <stop offset="100%" stop-color="#ffffff" stop-opacity=".02"/>
+      </linearGradient></defs>
+      <path d="${smoothPath(pts)} L${W - pad},${H} L${pad},${H} Z" fill="url(#sparkGrad)"/>
+      <path d="${smoothPath(pts)}" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <span class="spark-chg">${icon(up ? "arrowUpRight" : "arrowDownLeft")} ${hide ? "•••" : (diff >= 0 ? "+" : "−") + rpShort(Math.abs(diff))}<br><span class="spark-sub">30 hari</span></span>
+  </div>`;
 }
 function monthOutByCategory() {
   const now = new Date();
@@ -1737,6 +1969,23 @@ function bindLaporan() {
   $("#manageBudget")?.addEventListener("click", openBudgetManager);
   $("#exportCsv").addEventListener("click", exportCsv);
   $("#exportPdf").addEventListener("click", exportPdf);
+  $$("#chartMetricSeg [data-chart-metric]").forEach(b => b.addEventListener("click", () => {
+    chartState.metric = b.dataset.chartMetric;
+    $$("#chartMetricSeg [data-chart-metric]").forEach(x => {
+      x.classList.toggle("active", x === b);
+      x.setAttribute("aria-pressed", String(x === b));
+    });
+    drawTraderChart();
+  }));
+  $$("#chartRangeSeg [data-chart-days]").forEach(b => b.addEventListener("click", () => {
+    chartState.days = Number(b.dataset.chartDays);
+    $$("#chartRangeSeg [data-chart-days]").forEach(x => {
+      x.classList.toggle("active", x === b);
+      x.setAttribute("aria-pressed", String(x === b));
+    });
+    drawTraderChart();
+  }));
+  drawTraderChart();
 }
 
 /* ---------- Kotak masuk ---------- */

@@ -685,3 +685,46 @@ html[data-theme="dark"] .debt-day-total{color:#14213d}
   .debt-total-num{font-size:.95rem}
   .bn-item{font-size:.62rem}
 }
+
+/* ---------- grafik gaya trader ---------- */
+.seg-sm{gap:.4rem;margin-bottom:.7rem}
+.seg-sm button{flex:1;min-width:0;padding:.45rem .3rem;font-size:.86rem;box-shadow:2.5px 2.5px 0 var(--ink)}
+.chart-headline{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin:.1rem 0 .35rem}
+.chart-big{font-size:1.7rem;font-weight:900;line-height:1.1}
+.chart-chg{display:inline-flex;align-items:center;gap:.25rem;border:2.5px solid var(--ink);
+  border-radius:999px;padding:.22rem .7rem;font-weight:900;font-size:.84rem;box-shadow:2.5px 2.5px 0 var(--ink)}
+.chart-chg .ic{width:16px;height:16px}
+.chg-up{background:var(--green-bg);color:var(--green)}
+.chg-down{background:var(--red-bg);color:var(--red)}
+.chart-wrap{position:relative;width:100%}
+.trader-svg{display:block;width:100%;height:auto}
+.chart-grid{stroke:var(--muted);stroke-opacity:.28;stroke-width:1;stroke-dasharray:4 5}
+.chart-zero{stroke:var(--muted);stroke-opacity:.65;stroke-width:1.4}
+.chart-axis{fill:var(--muted);font-size:11px;font-weight:800}
+.chart-line{stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.chart-area{animation:chartFade .8s ease both}
+.chart-dot{stroke:var(--paper);stroke-width:2}
+.chart-pulse{opacity:.35;transform-origin:center;transform-box:fill-box;animation:chartPulse 1.8s ease-out infinite}
+.chart-cross-line{stroke:var(--muted);stroke-width:1.4;stroke-dasharray:4 4}
+.chart-hit{touch-action:pan-y;cursor:crosshair}
+.chart-tip{position:absolute;z-index:3;pointer-events:none;background:var(--paper);color:var(--ink);
+  border:2.5px solid var(--ink);border-radius:14px;box-shadow:var(--shadow-sm);
+  padding:.45rem .7rem;font-weight:900;font-size:.88rem;white-space:nowrap}
+.chart-tip-date{display:block;color:var(--muted);font-size:.74rem;font-weight:800}
+.chart-ranges{margin:.65rem 0 0}
+@keyframes chartFade{from{opacity:0}to{opacity:1}}
+@keyframes chartPulse{0%{transform:scale(.45);opacity:.45}70%{transform:scale(1.7);opacity:0}100%{opacity:0}}
+.spark-row{display:flex;align-items:center;gap:.9rem;margin-top:.7rem}
+.spark-svg{flex:1;min-width:0;height:52px;display:block}
+.spark-chg{font-weight:900;font-size:1rem;line-height:1.15;text-align:right;white-space:nowrap}
+.spark-chg .ic{width:17px;height:17px;vertical-align:-2px}
+.spark-sub{font-size:.72rem;font-weight:800;opacity:.85;text-transform:uppercase;letter-spacing:.06em}
+@media (prefers-reduced-motion:reduce){
+  .chart-area,.chart-pulse{animation:none}
+}
+.chg-avg{background:var(--blue-bg);color:var(--blue)}
+.seg-sm button{font-size:clamp(.7rem,3.3vw,.86rem);padding-inline:.15rem;white-space:nowrap;overflow:hidden}
+@media (max-width:520px){
+  #chartMetricSeg{display:grid;grid-template-columns:1fr 1fr}
+  #chartMetricSeg button{font-size:.88rem;padding:.5rem .3rem}
+}
