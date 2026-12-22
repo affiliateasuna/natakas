@@ -1,4 +1,4 @@
-# NataKas 💰
+# NataKas
 
 Aplikasi pencatatan uang gratis untuk semua orang — catat pemasukan, pengeluaran,
 dan transfer antar dompet, lalu lihat laporan arus kasmu. Dibuat sebagai website
@@ -69,13 +69,13 @@ README.md    — dokumen ini
 
 ## Lisensi
 
-Bebas dipakai, diubah, dan dibagikan. Selamat mencatat! 💪
+Bebas dipakai, diubah, dan dibagikan. Selamat mencatat!
 
 ## Penyempurnaan 22 Desember 2026
 
 - Nominal otomatis berformat ribuan (15.000), ingat dompet/kategori terakhir,
   peringatan saldo tidak cukup, hapus transaksi bisa diurungkan.
-- Kalkulator di dalam aplikasi (tombol 🧮 di atas dan di kolom nominal);
+- Kalkulator di dalam aplikasi (tombol kalkulator di atas dan di kolom nominal);
   hasilnya bisa langsung dipakai sebagai nominal transaksi.
 - Riwayat bisa dicari, total pemasukan/pengeluaran per hari.
 - Laporan: grafik 6 bulan, persen per kategori, anggaran bulanan per kategori
@@ -84,3 +84,23 @@ Bebas dipakai, diubah, dan dibagikan. Selamat mencatat! 💪
   mode gelap, kunci PIN, pengingat cadangan, nama file ekspor bertanggal.
 - Data lama tetap terbaca (migrasi otomatis), file impor divalidasi dan
   dibersihkan sebelum disimpan.
+
+## Comic-kartun, hutang, foto struk, pengingat (22 Desember 2026)
+
+- Semua emoji antarmuka diganti ikon SVG gaya pustaka ikon daring yang ditanam
+  di aplikasi, jadi tetap tampil tanpa internet. Tema kombinasi comic dan
+  kartun: warna cerah, garis tegas, bayangan offset, halftone, dan gelembung
+  bicara, termasuk mode gelap.
+- Transfer/top up punya opsi biaya admin. Biaya admin tercatat terpisah,
+  mengurangi dompet asal, dan muncul sebagai baris Biaya admin di laporan,
+  CSV, dan PDF.
+- Menu Hutang mencatat hutang dan piutang, jatuh tempo, cicilan berkali-kali,
+  riwayat pembayaran, sisa, dan status lunas otomatis. Pembayaran terhubung
+  ke dompet dan transaksi agar saldo benar tanpa dobel catat.
+- Satu transaksi bisa melampirkan sampai 8 foto struk dari kamera atau galeri
+  untuk struk panjang. Foto dikompresi dan tersimpan lokal di perangkat,
+  tidak diunggah ke server, dan ikut ekspor/impor JSON. Foto membuat cadangan
+  dan penyimpanan browser lebih besar, jadi ekspor cadangan secara berkala.
+- Pengingat harian pukul 20.00 WIB, bisa diubah di Profil. Di web,
+  notifikasi bergantung izin browser dan aplikasi yang terbuka/terpasang;
+  pengingat di dalam aplikasi muncul di Beranda bila hari itu belum mencatat.
