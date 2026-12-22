@@ -130,9 +130,17 @@ function normalizeState(raw) {
     .map(m => ({ id: String(m.id), from: String(m.from || "System"), title: String(m.title || ""),
                  body: String(m.body || ""), at: m.at || new Date().toISOString(), read: !!m.read }));
   const debts = (Array.isArray(raw.debts) ? raw.debts : [])
-    .filter(d => d && typeof d === "object" && d.id && ["debt", "receivable"].includes(d.kind)
+    .filter(d => d && typeof d === "object" && d.id && ["debt", "receivable", "credit"].includes(d.kind)
                  && safeAmount(d.amount) > 0)
-    .map(d => ({ id: String(d.id), kind: d.kind, person: String(d.person || "Tanpa nama"),
+    .map(d => ({ id: String(d.id), kind: d.kind, person: String(d.person || d.itemName || "Tanpa nama"),
+                 itemName: String(d.itemName || (d.kind === "credit" ? d.person || "Barang kredit" : "")),
+                 seller: String(d.seller || ""),
+                 totalPrice: Math.max(0, safeAmount(d.totalPrice)),
+                 downPayment: Math.max(0, safeAmount(d.downPayment)),
+                 installmentCount: Math.min(120, Math.max(0, safeAmount(d.installmentCount))),
+                 installmentAmount: Math.max(0, safeAmount(d.installmentAmount)),
+                 dueDay: Math.min(31, Math.max(0, safeAmount(d.dueDay))),
+                 payFromWallet: d.payFromWallet !== false,
                  amount: safeAmount(d.amount),
                  at: safeDateOrEmpty(d.at) || new Date().toISOString(),
                  dueAt: safeDateOrEmpty(d.dueAt), note: String(d.note || ""),
@@ -311,21 +319,29 @@ const isDebtTx = t => !!t?.debtId;
 function sumType(txs, type) {
   return txs.filter(t => t.type === type && !isDebtTx(t)).reduce((s, t) => s + t.amount, 0);
 }
+const debtOfTx = t => (state.debts || []).find(d => d.id === t?.debtId);
 function debtFlow(txs, walletId = "all") {
-  const flow = { borrowIn: 0, debtPay: 0, receivableOut: 0, receivableIn: 0 };
+  const flow = { borrowIn: 0, debtPay: 0, receivableOut: 0, receivableIn: 0, creditDown: 0, creditPay: 0 };
   for (const t of txs) {
     if (!isDebtTx(t)) continue;
     if (walletId !== "all" && t.walletId !== walletId) continue;
-    if (t.debtRole === "initial" && t.type === "in") flow.borrowIn += t.amount;
+    if (debtOfTx(t)?.kind === "credit") {
+      if (t.debtRole === "initial") flow.creditDown += t.amount;
+      else if (t.debtRole === "payment") flow.creditPay += t.amount;
+    }
+    else if (t.debtRole === "initial" && t.type === "in") flow.borrowIn += t.amount;
     else if (t.debtRole === "payment" && t.type === "out") flow.debtPay += t.amount;
     else if (t.debtRole === "initial" && t.type === "out") flow.receivableOut += t.amount;
     else if (t.debtRole === "payment" && t.type === "in") flow.receivableIn += t.amount;
   }
-  flow.net = flow.borrowIn + flow.receivableIn - flow.debtPay - flow.receivableOut;
+  flow.net = flow.borrowIn + flow.receivableIn - flow.debtPay - flow.receivableOut
+    - flow.creditDown - flow.creditPay;
   return flow;
 }
 function debtTxLabel(t) {
   if (!isDebtTx(t)) return t.type === "in" ? "Pemasukan" : t.type === "out" ? "Pengeluaran" : "Transfer";
+  if (debtOfTx(t)?.kind === "credit")
+    return t.debtRole === "initial" ? "Uang muka kredit" : "Cicilan kredit barang";
   if (t.debtRole === "initial") return t.type === "in" ? "Pinjaman masuk" : "Piutang keluar";
   return t.type === "out" ? "Bayar hutang" : "Piutang diterima";
 }
@@ -353,7 +369,8 @@ let laporanState = { period: "month", wallet: "all", from: "", to: "" };
 function renderNav() {
   $("#sideNav").innerHTML = PAGES.map(p =>
     `<button type="button" class="nav-item ${page===p.id?"active":""}" data-nav="${p.id}" ${page===p.id?'aria-current="page"':""}>${icon(p.icon)}${p.label}</button>`).join("");
-  const bn = PAGES.slice(0, 6);
+  const bn = ["beranda", "riwayat", "catat", "hutang", "laporan"]
+    .map(id => PAGES.find(p => p.id === id));
   $("#bottomNav").innerHTML = `<div class="bottom-nav-inner">` + bn.map(p => p.id === "catat"
     ? `<button type="button" class="bn-item ${page===p.id?"active":""}" data-nav="catat" aria-label="Catat transaksi"><span class="bn-catat" aria-hidden="true">${icon("plus")}</span>Catat</button>`
     : `<button type="button" class="bn-item ${page===p.id?"active":""}" data-nav="${p.id}"><span class="bn-ico" aria-hidden="true">${icon(p.icon)}</span>${p.label}</button>`).join("") + `</div>`;
@@ -393,7 +410,7 @@ function txRow(t) {
     title = t.title || `Transfer ${walletName(t.walletId)} → ${walletName(t.toWalletId)}`;
     amt = rp(t.amount); cls = "trc";
   } else {
-    txIcon = isDebtTx(t) ? "handCoins" : (cat?.icon || "receipt");
+    txIcon = debtOfTx(t)?.kind === "credit" ? "smartphone" : isDebtTx(t) ? "handCoins" : (cat?.icon || "receipt");
     bg = isDebtTx(t) ? "#FFE873" : (cat?.color || "#EEE");
     title = t.title || cat?.name || (t.type === "in" ? "Pemasukan" : "Pengeluaran");
     amt = (t.type === "in" ? "+" : "−") + rp(t.amount);
@@ -402,7 +419,7 @@ function txRow(t) {
   const extras = [
     t.adminFee ? `admin ${rp(t.adminFee)}` : "",
     t.photos?.length ? `${t.photos.length} foto struk` : "",
-    t.debtId ? "terhubung hutang/piutang" : "",
+    t.debtId ? (debtOfTx(t)?.kind === "credit" ? "terhubung kredit barang" : "terhubung hutang/piutang") : "",
   ].filter(Boolean).join(" · ");
   const sub = (t.type === "transfer"
     ? `${walletName(t.walletId)} → ${walletName(t.toWalletId)} · ${fmtTime(t.at)}`
@@ -417,7 +434,7 @@ function txRow(t) {
 function bindTxRows(root = document) {
   $$("[data-tx]", root).forEach(b => b.addEventListener("click", () => {
     const t = state.transactions.find(x => x.id === b.dataset.tx);
-    if (t?.debtId) { go("hutang"); toast("Transaksi ini terhubung ke hutang/piutang, kelola dari menu Hutang ya"); }
+    if (t?.debtId) { go("hutang"); toast("Transaksi ini terhubung ke hutang, piutang, atau kredit barang. Kelola dari halaman Hutang ya"); }
     else if (t) { catatPreset = { type: t.type, editId: t.id }; go("catat"); }
   }));
 }
@@ -469,7 +486,7 @@ function viewBeranda() {
     </div>
   </section>
   <section class="card month-card" aria-label="Ringkasan bulan ini">
-    <div class="section-head"><h2>${monthLabel()}</h2><span class="muted small">Transaksi biasa, tanpa hutang/piutang</span></div>
+    <div class="section-head"><h2>${monthLabel()}</h2><span class="muted small">Transaksi biasa, tanpa hutang/piutang/kredit</span></div>
     <div class="metric-grid">
       <div class="metric metric-in"><span class="metric-label">${icon("arrowDownLeft")} Pemasukan</span><strong class="pos">${rp(income)}</strong></div>
       <div class="metric metric-out"><span class="metric-label">${icon("arrowUpRight")} Pengeluaran</span><strong class="neg">${rp(expense)}</strong></div>
@@ -478,7 +495,7 @@ function viewBeranda() {
     ${budgetSummaryHtml(monthTx)}
   </section>
   ${dailyReminderHtml()}
-  ${debtSummaryHtml(monthTx)}
+  ${debtSummaryHtml()}
   ${backupReminderHtml()}
   <section class="card recent-card" aria-label="Transaksi terbaru">
     <div class="section-head"><h2>Transaksi terbaru</h2>
@@ -984,7 +1001,7 @@ function viewRiwayat() {
       html += `<div class="tx-group"><span>${dayLabel(t.at)}</span><span class="spacer"></span>
         <span class="pos">${din ? "+" + rp(din) : ""}</span>
         <span class="neg">${dout ? "−" + rp(dout) : ""}</span>
-        ${dflow.net ? `<span class="debt-day-total">Hutang/piutang ${dflow.net > 0 ? "+" : "−"}${rp(Math.abs(dflow.net))}</span>` : ""}</div>`;
+        ${dflow.net ? `<span class="debt-day-total">Hutang/piutang/kredit ${dflow.net > 0 ? "+" : "−"}${rp(Math.abs(dflow.net))}</span>` : ""}</div>`;
       lastDay = k;
     }
     html += txRow(t);
@@ -1071,7 +1088,7 @@ function bindDompet() {
     const usedRef = (state.debts || []).some(d => d.walletId === w.id ||
         (d.payments || []).some(x => x.walletId === w.id)) ||
       (state.recurring || []).some(r => r.walletId === w.id);
-    if (usedRef) { toast("Dompet ini dipakai hutang/piutang atau transaksi berulang, jadi tidak bisa dihapus"); return; }
+    if (usedRef) { toast("Dompet ini dipakai hutang/piutang/kredit atau transaksi berulang, jadi tidak bisa dihapus"); return; }
     if (state.wallets.length <= 1) { toast("Minimal harus ada 1 dompet"); return; }
     confirmDialog("Hapus dompet?", `Dompet "${w.name}" akan dihapus permanen.`, "Ya, hapus", () => {
       state.wallets = state.wallets.filter(x => x.id !== w.id);
@@ -1156,77 +1173,123 @@ function openGoalDialog() {
 }
 
 
-/* ---------- hutang & piutang ---------- */
+/* ---------- hutang, piutang & kredit barang ---------- */
 const debtPaid = d => (d.payments || []).reduce((sum, x) => sum + x.amount, 0);
 const debtRemaining = d => Math.max(0, d.amount - debtPaid(d));
-const debtStatus = d => debtRemaining(d) <= 0 ? "Lunas" :
-  (d.dueAt && new Date(d.dueAt).getTime() < Date.now() ? "Lewat jatuh tempo" : "Belum lunas");
-function debtSummaryHtml(monthTx = []) {
+const debtKindLabel = d => d.kind === "credit" ? "kredit barang" : d.kind === "debt" ? "hutang" : "piutang";
+const creditPaidCount = d => {
+  if (d.kind !== "credit" || !d.installmentAmount) return (d.payments || []).length;
+  return Math.min(d.installmentCount || 0, Math.floor(debtPaid(d) / d.installmentAmount));
+};
+function creditDueDate(d, installmentIndex) {
+  const start = new Date(d.at);
+  const base = new Date(start.getFullYear(), start.getMonth() + installmentIndex + 1, 1);
+  const lastDay = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
+  base.setDate(Math.min(d.dueDay || start.getDate(), lastDay));
+  base.setHours(23, 59, 0, 0);
+  return base;
+}
+function creditNextDue(d) {
+  if (d.kind !== "credit" || debtRemaining(d) <= 0) return null;
+  return creditDueDate(d, Math.min(creditPaidCount(d), Math.max(0, (d.installmentCount || 1) - 1)));
+}
+const debtStatus = d => {
+  if (debtRemaining(d) <= 0) return "Lunas";
+  const due = d.kind === "credit" ? creditNextDue(d) : (d.dueAt ? new Date(d.dueAt) : null);
+  return due && due.getTime() < Date.now() ? "Lewat jatuh tempo" : "Belum lunas";
+};
+function debtTotals() {
   const active = (state.debts || []).filter(d => debtRemaining(d) > 0);
-  const owe = active.filter(d => d.kind === "debt").reduce((sum, d) => sum + debtRemaining(d), 0);
-  const owed = active.filter(d => d.kind === "receivable").reduce((sum, d) => sum + debtRemaining(d), 0);
-  const flow = debtFlow(monthTx);
-  const hasFlow = flow.borrowIn || flow.debtPay || flow.receivableOut || flow.receivableIn;
-  return `<section class="card debt-summary" aria-label="Ringkasan hutang dan piutang">
-    <div class="section-head"><h2 class="icon-line">${icon("handCoins")} Hutang & piutang</h2>
-      <button type="button" class="btn btn-sm" data-goto-hutang>Lihat</button></div>
-    <p class="muted small debt-note">Dipisah dari pemasukan dan pengeluaran, saldo dompet tetap mengikuti uang yang bergerak.</p>
-    <div class="debt-balance-grid">
-      <div class="debt-balance debt-owe"><span>Sisa hutangmu</span><strong class="neg">${rp(owe)}</strong></div>
-      <div class="debt-balance debt-owed"><span>Sisa piutangmu</span><strong class="pos">${rp(owed)}</strong></div>
+  const sumKind = kind => active.filter(d => d.kind === kind)
+    .reduce((sum, d) => sum + debtRemaining(d), 0);
+  return { owe: sumKind("debt"), owed: sumKind("receivable"), credit: sumKind("credit") };
+}
+function debtSummaryHtml() {
+  const { owe, owed, credit } = debtTotals();
+  return `<section class="card debt-summary" aria-label="Ringkasan hutang, piutang, dan kredit barang">
+    <div class="section-head"><h2 class="icon-line">${icon("handCoins")} Hutang, piutang & kredit</h2>
+      <button type="button" class="btn btn-sm" data-goto-hutang>Buka halaman</button></div>
+    <div class="debt-balance-grid debt-balance-grid-3">
+      <div class="debt-balance debt-owe"><span>Sisa hutang</span><strong class="neg">${rp(owe)}</strong></div>
+      <div class="debt-balance debt-credit"><span>Sisa kredit barang</span><strong class="neg">${rp(credit)}</strong></div>
+      <div class="debt-balance debt-owed"><span>Sisa piutang</span><strong class="pos">${rp(owed)}</strong></div>
     </div>
-    ${hasFlow ? `<div class="debt-flow-grid" aria-label="Arus hutang piutang bulan ini">
-      <div><span>Pinjaman masuk</span><strong>${rp(flow.borrowIn)}</strong></div>
-      <div><span>Bayar hutang</span><strong>${rp(flow.debtPay)}</strong></div>
-      <div><span>Piutang keluar</span><strong>${rp(flow.receivableOut)}</strong></div>
-      <div><span>Piutang diterima</span><strong>${rp(flow.receivableIn)}</strong></div>
-    </div>` : `<p class="muted small">Belum ada arus hutang/piutang bulan ini.</p>`}
+    <p class="muted small debt-note" style="margin:.75rem 0 0">Terpisah dari pemasukan dan pengeluaran. Kelola cicilannya di halaman Hutang.</p>
+  </section>`;
+}
+function debtCardHtml(d) {
+  const paid = debtPaid(d), remain = debtRemaining(d), status = debtStatus(d);
+  const isCredit = d.kind === "credit";
+  const totalForProgress = isCredit && d.totalPrice ? d.totalPrice : d.amount;
+  const doneForProgress = isCredit ? (d.downPayment || 0) + paid : paid;
+  const pct = Math.min(100, Math.round(doneForProgress / Math.max(1, totalForProgress) * 100));
+  const title = isCredit ? d.itemName : `${d.kind === "debt" ? "Hutang ke" : "Piutang dari"} ${d.person}`;
+  const nextDue = creditNextDue(d);
+  const paidCount = creditPaidCount(d);
+  const meta = isCredit
+    ? `${d.seller ? esc(d.seller) + " · " : ""}mulai ${fmtDate(d.at)}${nextDue ? ` · cicilan berikutnya jatuh tempo ${fmtDate(nextDue.toISOString())}` : ""}${d.note ? ` · ${esc(d.note)}` : ""}`
+    : `${fmtDate(d.at)}${d.dueAt ? ` · jatuh tempo ${fmtDate(d.dueAt)}` : ""}${d.note ? ` · ${esc(d.note)}` : ""}`;
+  return `<section class="card debt-card ${remain <= 0 ? "debt-done" : ""}" aria-label="${esc(debtKindLabel(d))} ${esc(title)}">
+    <div class="row-flex">
+      <span class="tx-ico" style="background:${isCredit ? "var(--blue-bg)" : d.kind === "debt" ? "var(--red-bg)" : "var(--green-bg)"}">${icon(isCredit ? "smartphone" : "handCoins")}</span>
+      <div style="flex:1;min-width:0"><strong style="font-size:1.12rem">${esc(title)}</strong><br>
+        <span class="muted small">${meta}</span></div>
+      <span class="status-pill ${remain <= 0 ? "status-done" : status === "Lewat jatuh tempo" ? "status-late" : ""}">${status}</span>
+    </div>
+    ${isCredit ? `<div class="credit-meta-grid" aria-label="Rincian kredit ${esc(d.itemName)}">
+      <div><span>Harga barang</span><strong>${rp(d.totalPrice)}</strong></div>
+      <div><span>Uang muka</span><strong>${rp(d.downPayment)}</strong></div>
+      <div><span>Cicilan</span><strong>${paidCount} dari ${d.installmentCount} kali</strong></div>
+      <div><span>Per cicilan</span><strong>${rp(d.installmentAmount)}</strong></div>
+    </div>` : ""}
+    <div class="cat-report-head" style="margin-top:1rem">
+      <span>${isCredit ? `Sudah terbayar ${rp(doneForProgress)}` : `Sudah ${d.kind === "debt" ? "dibayar" : "diterima"} ${rp(paid)}`}</span>
+      <span>Sisa ${rp(remain)}${isCredit ? ` dari cicilan ${rp(d.amount)}` : ` dari ${rp(d.amount)}`}</span></div>
+    <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, pct)}%;background:${remain <= 0 ? "var(--green)" : "var(--yellow)"}"></div></div>
+    ${d.payments.length ? `<div class="debt-payments"><strong>Riwayat ${isCredit ? "cicilan" : "pembayaran"}</strong>${[...d.payments].sort((a,b) => new Date(b.at)-new Date(a.at)).map(x => `
+      <div class="row-flex"><span class="muted small">${fmtDateTime(x.at)}${x.txId ? ` · ${esc(walletName(x.walletId))}` : " · tanpa gerak dompet"}${x.note ? ` · ${esc(x.note)}` : ""}</span>
+        <span class="spacer"></span><strong>${rp(x.amount)}</strong>
+        <button type="button" class="btn btn-sm" data-del-payment="${d.id}:${x.id}" aria-label="Hapus cicilan ${rp(x.amount)}">Hapus</button></div>`).join("")}</div>` : ""}
+    <div class="row-flex" style="margin-top:.9rem">
+      ${remain > 0 ? `<button type="button" class="btn btn-primary btn-sm" data-pay-debt="${d.id}">${icon("banknote")} ${d.kind === "receivable" ? "Terima cicilan" : "Bayar cicilan"}</button>
+      <button type="button" class="btn btn-sm" data-payoff-debt="${d.id}">${icon("check")} Bayar lunas</button>` : ""}
+      <button type="button" class="btn btn-sm" data-del-debt="${d.id}" style="color:var(--red)">Hapus catatan</button>
+    </div>
   </section>`;
 }
 function viewHutang() {
-  const debts = [...(state.debts || [])].sort((a, b) =>
+  const all = [...(state.debts || [])].sort((a, b) =>
     (debtRemaining(a) > 0 ? 0 : 1) - (debtRemaining(b) > 0 ? 0 : 1) ||
     new Date(b.at) - new Date(a.at));
-  const owe = debts.filter(d => d.kind === "debt").reduce((sum, d) => sum + debtRemaining(d), 0);
-  const owed = debts.filter(d => d.kind === "receivable").reduce((sum, d) => sum + debtRemaining(d), 0);
-  return `<h1>Hutang & Piutang</h1>
-  <p class="sub">Catat hutang dan piutang, cicil sedikit-sedikit sampai lunas.</p>
-  <div class="debt-totals">
+  const { owe, owed, credit } = debtTotals();
+  const section = (kind, title, emptyText) => {
+    const list = all.filter(d => d.kind === kind);
+    return `<section aria-label="${title}"><div class="section-head"><h2>${title}</h2>
+      <span class="muted small">${list.filter(d => debtRemaining(d) > 0).length} aktif</span></div>
+      ${list.length ? list.map(debtCardHtml).join("") : `<div class="card empty">${emptyText}</div>`}</section>`;
+  };
+  return `<h1>Hutang, Piutang & Kredit</h1>
+  <p class="sub">Halaman sendiri buat hutang, piutang, dan cicilan barang. Tidak tercampur pemasukan dan pengeluaran.</p>
+  <div class="debt-totals debt-totals-3">
     <section class="card" style="margin:0"><div class="muted small">Sisa hutangmu</div>
-      <div class="neg" style="font-size:1.45rem;font-weight:900">${rp(owe)}</div></section>
+      <div class="neg debt-total-num">${rp(owe)}</div></section>
+    <section class="card" style="margin:0"><div class="muted small">Sisa kredit barang</div>
+      <div class="neg debt-total-num">${rp(credit)}</div></section>
     <section class="card" style="margin:0"><div class="muted small">Sisa piutangmu</div>
-      <div class="pos" style="font-size:1.45rem;font-weight:900">${rp(owed)}</div></section>
+      <div class="pos debt-total-num">${rp(owed)}</div></section>
   </div>
-  <div class="row-flex" style="margin:1.1rem 0">
-    <button type="button" class="btn btn-primary" id="addDebt">${icon("plus")} Catat hutang</button>
+  <div class="debt-actions" style="margin:1.1rem 0">
+    <button type="button" class="btn btn-primary" id="addCredit">${icon("smartphone")} Kredit barang</button>
+    <button type="button" class="btn" id="addDebt">${icon("plus")} Catat hutang</button>
     <button type="button" class="btn" id="addReceivable">${icon("plus")} Catat piutang</button>
   </div>
-  ${debts.length ? debts.map(d => {
-    const paid = debtPaid(d), remain = debtRemaining(d), pct = Math.min(100, Math.round(paid / d.amount * 100));
-    const status = debtStatus(d);
-    return `<section class="card debt-card ${remain <= 0 ? "debt-done" : ""}" aria-label="${d.kind === "debt" ? "Hutang" : "Piutang"} ${esc(d.person)}">
-      <div class="row-flex">
-        <span class="tx-ico" style="background:${d.kind === "debt" ? "var(--red-bg)" : "var(--green-bg)"}">${icon("handCoins")}</span>
-        <div style="flex:1;min-width:0"><strong style="font-size:1.12rem">${d.kind === "debt" ? "Hutang ke" : "Piutang dari"} ${esc(d.person)}</strong><br>
-          <span class="muted small">${fmtDate(d.at)}${d.dueAt ? ` · jatuh tempo ${fmtDate(d.dueAt)}` : ""}${d.note ? ` · ${esc(d.note)}` : ""}</span></div>
-        <span class="status-pill ${remain <= 0 ? "status-done" : status === "Lewat jatuh tempo" ? "status-late" : ""}">${status}</span>
-      </div>
-      <div class="cat-report-head" style="margin-top:1rem"><span>Sudah ${d.kind === "debt" ? "dibayar" : "diterima"} ${rp(paid)}</span>
-        <span>Sisa ${rp(remain)} dari ${rp(d.amount)}</span></div>
-      <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, pct)}%;background:${remain <= 0 ? "var(--green)" : "var(--yellow)"}"></div></div>
-      ${d.payments.length ? `<div class="debt-payments">${[...d.payments].sort((a,b) => new Date(b.at)-new Date(a.at)).map(x => `
-        <div class="row-flex"><span class="muted small">${fmtDateTime(x.at)} · ${esc(walletName(x.walletId))}${x.note ? ` · ${esc(x.note)}` : ""}</span>
-          <span class="spacer"></span><strong>${rp(x.amount)}</strong>
-          <button type="button" class="btn btn-sm" data-del-payment="${d.id}:${x.id}" aria-label="Hapus cicilan ${rp(x.amount)}">Hapus</button></div>`).join("")}</div>` : ""}
-      <div class="row-flex" style="margin-top:.9rem">
-        ${remain > 0 ? `<button type="button" class="btn btn-primary btn-sm" data-pay-debt="${d.id}">${icon("banknote")} ${d.kind === "debt" ? "Bayar cicilan" : "Terima cicilan"}</button>
-        <button type="button" class="btn btn-sm" data-payoff-debt="${d.id}">${icon("check")} Bayar lunas</button>` : ""}
-        <button type="button" class="btn btn-sm" data-del-debt="${d.id}" style="color:var(--red)">Hapus catatan</button>
-      </div>
-    </section>`;
-  }).join("") : `<div class="card empty">Belum ada hutang atau piutang. Catat di tombol di atas ya.</div>`}`;
+  <div class="warn icon-line">${icon("smartphone")} <span><strong>Beli HP nyicil?</strong> Catat sebagai Kredit barang: harga barang, uang muka, jumlah cicilan, dan nominal per cicilan. Sisa cicilannya jadi hutang kredit, terpisah dari hutang biasa.</span></div>
+  ${section("credit", "Kredit barang", "Belum ada kredit barang. Misalnya beli HP online nyicil, catat di tombol Kredit barang ya.")}
+  ${section("debt", "Hutang", "Belum ada hutang.")}
+  ${section("receivable", "Piutang", "Belum ada piutang.")}`;
 }
 function bindHutang() {
+  $("#addCredit").addEventListener("click", openCreditDialog);
   $("#addDebt").addEventListener("click", () => openDebtDialog("debt"));
   $("#addReceivable").addEventListener("click", () => openDebtDialog("receivable"));
   $$("[data-pay-debt]").forEach(b => b.addEventListener("click", () =>
@@ -1238,7 +1301,7 @@ function bindHutang() {
     const d = state.debts.find(x => x.id === debtId);
     const pay = d?.payments.find(x => x.id === paymentId);
     if (!d || !pay) return;
-    confirmDialog("Hapus cicilan?", `Cicilan ${rpPlain(pay.amount)} akan dihapus, sisa ${d.kind === "debt" ? "hutang" : "piutang"} bertambah lagi, dan transaksi dompetnya ikut dihapus.`,
+    confirmDialog("Hapus cicilan?", `Cicilan ${rpPlain(pay.amount)} akan dihapus, sisa ${debtKindLabel(d)} bertambah lagi, dan transaksi dompetnya ikut dihapus.`,
       "Ya, hapus", () => {
         d.payments = d.payments.filter(x => x.id !== paymentId);
         if (pay.txId) state.transactions = state.transactions.filter(t => t.id !== pay.txId);
@@ -1248,7 +1311,7 @@ function bindHutang() {
   $$("[data-del-debt]").forEach(b => b.addEventListener("click", () => {
     const d = state.debts.find(x => x.id === b.dataset.delDebt);
     if (!d) return;
-    confirmDialog("Hapus catatan?", `Catatan ${d.kind === "debt" ? "hutang" : "piutang"} ${d.person} beserta transaksi terhubungnya akan dihapus, saldo dompet terkoreksi.`,
+    confirmDialog("Hapus catatan?", `Catatan ${debtKindLabel(d)} ${d.kind === "credit" ? d.itemName : d.person} beserta transaksi terhubungnya akan dihapus, saldo dompet terkoreksi.`,
       "Ya, hapus", () => {
         const txIds = new Set([d.initialTxId, ...d.payments.map(x => x.txId)].filter(Boolean));
         state.transactions = state.transactions.filter(t => !txIds.has(t.id));
@@ -1302,21 +1365,131 @@ function openDebtDialog(kind) {
     toast(isDebt ? "Hutang tercatat" : "Piutang tercatat");
   });
 }
+function openCreditDialog() {
+  const today = dayKey(new Date().toISOString());
+  const dlg = openDialog(`<h2 class="icon-line">${icon("smartphone")} Kredit barang</h2>
+    <p class="muted">Buat beli barang nyicil, misalnya HP online. Uang muka dan cicilan tercatat terpisah dari pengeluaran biasa.</p>
+    <div class="field"><label for="creditItem">Nama barang</label>
+      <input class="input" id="creditItem" type="text" placeholder="mis. HP Redmi Note 13"></div>
+    <div class="field"><label for="creditSeller">Toko / platform (boleh kosong)</label>
+      <input class="input" id="creditSeller" type="text" placeholder="mis. Shopee, Tokopedia, Kredivo"></div>
+    <div class="grid-2">
+      <div class="field"><label for="creditPrice">Harga total barang (Rp)</label>
+        <input class="input amount-input" id="creditPrice" type="text" inputmode="numeric" placeholder="3.000.000"></div>
+      <div class="field"><label for="creditDown">Uang muka / DP (Rp)</label>
+        <input class="input amount-input" id="creditDown" type="text" inputmode="numeric" placeholder="500.000"></div>
+    </div>
+    <div class="grid-2">
+      <div class="field"><label for="creditCount">Jumlah cicilan (kali)</label>
+        <input class="input" id="creditCount" type="number" inputmode="numeric" min="1" max="120" value="10"></div>
+      <div class="field"><label for="creditInstallment">Nominal per cicilan (Rp)</label>
+        <input class="input amount-input" id="creditInstallment" type="text" inputmode="numeric" placeholder="250.000"></div>
+    </div>
+    <p class="muted small">Nominal per cicilan terisi otomatis dari harga dikurangi uang muka, tapi boleh kamu ubah kalau ada bunga atau biaya layanan.</p>
+    <div class="admin-box" id="creditPreview" aria-live="polite"></div>
+    <div class="grid-2">
+      <div class="field"><label for="creditDate">Tanggal mulai kredit</label>
+        <input class="input" id="creditDate" type="date" value="${today}"></div>
+      <div class="field"><label for="creditDueDay">Jatuh tempo tiap bulan tanggal</label>
+        <input class="input" id="creditDueDay" type="number" inputmode="numeric" min="1" max="31" value="${new Date().getDate()}"></div>
+    </div>
+    <div class="field"><label for="creditWallet">Dompet pembayaran</label>
+      <select class="input" id="creditWallet">${walletOptions(state.profile.lastWalletId || state.wallets[0]?.id)}</select></div>
+    <div class="admin-box">
+      <label class="check-line"><input type="checkbox" id="creditDownMove" checked>
+        <span>Uang muka mengurangi dompet ini sekarang
+        <br><span class="muted small">Hilangkan centang kalau uang muka sudah dibayar sebelum ini dan saldomu sudah benar.</span></span></label>
+      <label class="check-line" style="margin-top:.8rem"><input type="checkbox" id="creditPayMove" checked>
+        <span>Tiap cicilan mengurangi dompet saat dibayar
+        <br><span class="muted small">Hilangkan centang kalau cicilan hanya mau dicatat progresnya tanpa mengubah saldo.</span></span></label>
+    </div>
+    <div class="field" style="margin-top:1rem"><label for="creditNote">Catatan (boleh kosong)</label>
+      <input class="input" id="creditNote" type="text" placeholder="mis. tenor 10 bulan, tanpa bunga"></div>
+    <div class="row-flex"><button type="button" class="btn" data-no>Batal</button><span class="spacer"></span>
+      <button type="button" class="btn btn-primary" data-yes>Simpan kredit</button></div>`, "Kredit barang");
+  const priceEl = $("#creditPrice", dlg), downEl = $("#creditDown", dlg);
+  const countEl = $("#creditCount", dlg), instEl = $("#creditInstallment", dlg);
+  let installmentTouched = false;
+  const values = () => ({
+    price: parseNominal(priceEl.value), down: parseNominal(downEl.value),
+    count: Math.min(120, Math.max(0, Math.round(Number(countEl.value) || 0))),
+    installment: parseNominal(instEl.value),
+  });
+  const preview = () => {
+    const v = values();
+    const financed = v.count * v.installment;
+    const totalPay = v.down + financed;
+    const diff = totalPay - v.price;
+    $("#creditPreview", dlg).innerHTML = v.price && v.count && v.installment
+      ? `<strong>Ringkasan:</strong> sisa yang dicicil ${rpPlain(financed)} (${v.count} kali ${rpPlain(v.installment)}). Total dibayar ${rpPlain(totalPay)}${diff > 0 ? `, selisih ${rpPlain(diff)} dari harga barang (bunga/biaya)` : diff < 0 ? `, lebih rendah ${rpPlain(-diff)} dari harga barang` : ", sama persis dengan harga barang"}.`
+      : "Isi harga, uang muka, dan jumlah cicilan, ringkasannya muncul di sini.";
+  };
+  const autoInstallment = () => {
+    if (installmentTouched) return;
+    const v = values();
+    const rest = Math.max(0, v.price - v.down);
+    instEl.value = v.count && rest ? fmtRibuan(Math.ceil(rest / v.count)) : "";
+  };
+  [priceEl, downEl].forEach(el => el.addEventListener("input", () => {
+    el.value = fmtRibuan(parseNominal(el.value)); autoInstallment(); preview();
+  }));
+  countEl.addEventListener("input", () => { autoInstallment(); preview(); });
+  instEl.addEventListener("input", () => {
+    installmentTouched = true;
+    instEl.value = fmtRibuan(parseNominal(instEl.value)); preview();
+  });
+  preview();
+  $("[data-no]", dlg).addEventListener("click", closeDialog);
+  $("[data-yes]", dlg).addEventListener("click", () => {
+    const itemName = $("#creditItem", dlg).value.trim();
+    const v = values();
+    if (!itemName || !v.price) { toast("Isi nama barang dan harga total dulu ya"); return; }
+    if (v.down >= v.price) { toast("Uang muka harus lebih kecil dari harga barang, kalau sama berarti bukan kredit"); return; }
+    if (!v.count || !v.installment) { toast("Isi jumlah cicilan dan nominal per cicilan dulu ya"); return; }
+    const dueDay = Math.min(31, Math.max(1, Math.round(Number($("#creditDueDay", dlg).value) || 1)));
+    const at = new Date(($("#creditDate", dlg).value || today) + "T12:00:00").toISOString();
+    const walletId = $("#creditWallet", dlg).value;
+    const credit = { id: uid(), kind: "credit", person: itemName, itemName,
+      seller: $("#creditSeller", dlg).value.trim(), totalPrice: v.price, downPayment: v.down,
+      installmentCount: v.count, installmentAmount: v.installment, dueDay,
+      payFromWallet: $("#creditPayMove", dlg).checked,
+      amount: v.count * v.installment, at, dueAt: "",
+      note: $("#creditNote", dlg).value.trim(), walletId, initialTxId: null, payments: [] };
+    if (v.down > 0 && $("#creditDownMove", dlg).checked) {
+      const tx = { id: uid(), type: "out", amount: v.down, walletId, toWalletId: null,
+        categoryId: null, adminFee: 0, photos: [], debtId: credit.id, debtRole: "initial",
+        title: `Uang muka ${itemName}`, at };
+      credit.initialTxId = tx.id; state.transactions.push(tx);
+    }
+    state.debts.push(credit); save(); closeDialog(); render();
+    toast("Kredit barang tercatat");
+  });
+}
 function openDebtPaymentDialog(d, payoff) {
   if (!d) return;
-  const remain = debtRemaining(d), isDebt = d.kind === "debt";
-  const dlg = openDialog(`<h2 class="icon-line">${icon("banknote")} ${payoff ? "Bayar lunas" : isDebt ? "Bayar cicilan" : "Terima cicilan"}</h2>
-    <p class="muted">${isDebt ? "Hutang ke" : "Piutang dari"} <strong>${esc(d.person)}</strong>. Sisa ${rp(remain)} dari ${rp(d.amount)}.</p>
+  const remain = debtRemaining(d), isReceivable = d.kind === "receivable", isCredit = d.kind === "credit";
+  const nextInstallment = isCredit ? Math.min(d.installmentCount || 1, creditPaidCount(d) + 1) : 0;
+  const suggested = payoff ? remain : Math.min(remain, isCredit ? (d.installmentAmount || remain) : 0);
+  const heading = payoff ? "Bayar lunas" : isReceivable ? "Terima cicilan" : "Bayar cicilan";
+  const subject = isCredit
+    ? `Kredit <strong>${esc(d.itemName)}</strong>${payoff ? "" : `, cicilan ke-${nextInstallment} dari ${d.installmentCount}`}`
+    : `${isReceivable ? "Piutang dari" : "Hutang ke"} <strong>${esc(d.person)}</strong>`;
+  const dlg = openDialog(`<h2 class="icon-line">${icon("banknote")} ${heading}</h2>
+    <p class="muted">${subject}. Sisa ${rp(remain)} dari ${rp(d.amount)}.</p>
     <div class="field"><label for="payAmount">Nominal ${payoff ? "pelunasan" : "cicilan"} (Rp)</label>
-      <input class="input amount-input" id="payAmount" type="text" inputmode="numeric" value="${fmtRibuan(payoff ? remain : "")}" ${payoff ? "readonly" : ""}></div>
-    <div class="field"><label for="payWallet">${isDebt ? "Bayar dari dompet" : "Masuk ke dompet"}</label>
+      <input class="input amount-input" id="payAmount" type="text" inputmode="numeric" value="${fmtRibuan(suggested)}" ${payoff ? "readonly" : ""}></div>
+    <div class="field"><label for="payWallet">${isReceivable ? "Masuk ke dompet" : "Bayar dari dompet"}</label>
       <select class="input" id="payWallet">${walletOptions(d.walletId || state.wallets[0]?.id)}</select></div>
+    ${isCredit ? `<div class="admin-box"><label class="check-line">
+      <input type="checkbox" id="payMoveMoney" ${d.payFromWallet === false ? "" : "checked"}>
+      <span>Cicilan ini mengurangi dompet di atas
+      <br><span class="muted small">Hilangkan centang kalau hanya mencatat progres cicilan tanpa mengubah saldo.</span></span></label></div>` : ""}
     <div class="field"><label for="payDate">Tanggal</label>
       <input class="input" id="payDate" type="date" value="${dayKey(new Date().toISOString())}"></div>
     <div class="field"><label for="payNote">Catatan (boleh kosong)</label>
       <input class="input" id="payNote" type="text" placeholder="mis. cicilan pertama"></div>
     <div class="row-flex"><button type="button" class="btn" data-no>Batal</button><span class="spacer"></span>
-      <button type="button" class="btn btn-primary" data-yes>Simpan</button></div>`, "Cicilan hutang");
+      <button type="button" class="btn btn-primary" data-yes>Simpan</button></div>`, heading);
   const amt = $("#payAmount", dlg);
   amt.addEventListener("input", () => amt.value = fmtRibuan(parseNominal(amt.value)));
   $("[data-no]", dlg).addEventListener("click", closeDialog);
@@ -1326,11 +1499,17 @@ function openDebtPaymentDialog(d, payoff) {
     if (amount > remain) { toast(`Nominal melebihi sisa ${rpPlain(remain)}`); return; }
     const walletId = $("#payWallet", dlg).value;
     const at = new Date(($("#payDate", dlg).value || dayKey(new Date().toISOString())) + "T12:00:00").toISOString();
-    const tx = { id: uid(), type: isDebt ? "out" : "in", amount, walletId, toWalletId: null,
-      categoryId: null, adminFee: 0, photos: [], debtId: d.id, debtRole: "payment",
-      title: isDebt ? `Bayar hutang ke ${d.person}` : `Terima piutang dari ${d.person}`, at };
-    d.payments.push({ id: uid(), amount, at, walletId, txId: tx.id, note: $("#payNote", dlg).value.trim() });
-    state.transactions.push(tx); save(); closeDialog(); render();
+    const moveMoney = !isCredit || $("#payMoveMoney", dlg).checked;
+    let tx = null;
+    if (moveMoney) {
+      tx = { id: uid(), type: isReceivable ? "in" : "out", amount, walletId, toWalletId: null,
+        categoryId: null, adminFee: 0, photos: [], debtId: d.id, debtRole: "payment",
+        title: isCredit ? `Cicilan ${d.itemName}` : isReceivable ? `Terima piutang dari ${d.person}` : `Bayar hutang ke ${d.person}`, at };
+      state.transactions.push(tx);
+    }
+    d.payments.push({ id: uid(), amount, at, walletId, txId: tx?.id || null,
+      note: $("#payNote", dlg).value.trim() });
+    save(); closeDialog(); render();
     toast(debtRemaining(d) <= 0 ? "Lunas. Mantap!" : "Cicilan tercatat");
   });
 }
@@ -1406,13 +1585,15 @@ function viewLaporan() {
       <div class="trc" style="font-size:1.25rem;font-weight:900">${rp(d.income - d.expense)}</div></div>
   </div>
   <section class="card debt-report" aria-label="Hutang dan piutang pada periode ini">
-    <div class="section-head"><h2 class="icon-line">${icon("handCoins")} Hutang & piutang</h2>
+    <div class="section-head"><h2 class="icon-line">${icon("handCoins")} Hutang, piutang & kredit barang</h2>
       <span class="muted small">Tidak masuk pemasukan/pengeluaran di atas</span></div>
     <div class="debt-flow-grid">
       <div><span>Pinjaman masuk</span><strong>${rp(d.debt.borrowIn)}</strong></div>
       <div><span>Bayar hutang</span><strong>${rp(d.debt.debtPay)}</strong></div>
       <div><span>Piutang keluar</span><strong>${rp(d.debt.receivableOut)}</strong></div>
       <div><span>Piutang diterima</span><strong>${rp(d.debt.receivableIn)}</strong></div>
+      <div><span>Uang muka kredit</span><strong>${rp(d.debt.creditDown)}</strong></div>
+      <div><span>Cicilan kredit barang</span><strong>${rp(d.debt.creditPay)}</strong></div>
     </div>
   </section>
   <section class="card" aria-label="Per kategori">
@@ -1512,9 +1693,9 @@ function exportCsv() {
   const rows = [["Tanggal","Kelompok","Jenis","Kategori","Judul","Dompet","Ke dompet","Nominal","Biaya admin","Foto struk"]];
   for (const t of d.txs) rows.push([
     fmtDateTime(t.at),
-    isDebtTx(t) ? "Hutang/piutang" : t.type === "transfer" ? "Transfer" : "Transaksi biasa",
+    debtOfTx(t)?.kind === "credit" ? "Kredit barang" : isDebtTx(t) ? "Hutang/piutang" : t.type === "transfer" ? "Transfer" : "Transaksi biasa",
     debtTxLabel(t),
-    isDebtTx(t) ? "Hutang/piutang" : (categoryOf(t.categoryId)?.name || ""), t.title || "",
+    debtOfTx(t)?.kind === "credit" ? "Kredit barang" : isDebtTx(t) ? "Hutang/piutang" : (categoryOf(t.categoryId)?.name || ""), t.title || "",
     walletName(t.walletId), t.toWalletId ? walletName(t.toWalletId) : "", t.amount,
     t.adminFee || 0, t.photos?.length || 0,
   ]);
@@ -1534,12 +1715,12 @@ function exportPdf() {
     · Dicetak ${fmtDateTime(new Date().toISOString())}</p>
     <p><strong>Pemasukan:</strong> ${rp(d.income)} &nbsp; <strong>Pengeluaran:</strong> ${rp(d.expense)}${d.admin ? ` (termasuk biaya admin ${rp(d.admin)})` : ""}
     &nbsp; <strong>Selisih:</strong> ${rp(d.income - d.expense)}</p>
-    <p><strong>Hutang & piutang (terpisah):</strong> pinjaman masuk ${rp(d.debt.borrowIn)}, bayar hutang ${rp(d.debt.debtPay)},
-    piutang keluar ${rp(d.debt.receivableOut)}, piutang diterima ${rp(d.debt.receivableIn)}.</p>
+    <p><strong>Hutang, piutang & kredit barang (terpisah):</strong> pinjaman masuk ${rp(d.debt.borrowIn)}, bayar hutang ${rp(d.debt.debtPay)},
+    piutang keluar ${rp(d.debt.receivableOut)}, piutang diterima ${rp(d.debt.receivableIn)}, uang muka kredit ${rp(d.debt.creditDown)}, cicilan kredit barang ${rp(d.debt.creditPay)}.</p>
     <table><thead><tr><th>Tanggal</th><th>Jenis</th><th>Kategori</th><th>Judul</th><th>Dompet</th><th>Nominal</th></tr></thead>
     <tbody>${d.txs.map(t => `<tr><td>${fmtDateTime(t.at)}</td>
       <td>${debtTxLabel(t)}</td>
-      <td>${esc(isDebtTx(t) ? "Hutang/piutang" : (categoryOf(t.categoryId)?.name || "-"))}</td><td>${esc(t.title || "-")}</td>
+      <td>${esc(debtOfTx(t)?.kind === "credit" ? "Kredit barang" : isDebtTx(t) ? "Hutang/piutang" : (categoryOf(t.categoryId)?.name || "-"))}</td><td>${esc(t.title || "-")}</td>
       <td>${esc(walletName(t.walletId))}${t.toWalletId ? " → " + esc(walletName(t.toWalletId)) : ""}</td>
       <td>${rp(t.amount)}${t.adminFee ? `<br>admin ${rp(t.adminFee)}` : ""}</td></tr>`).join("") || `<tr><td colspan="6">Tidak ada transaksi.</td></tr>`}
     </tbody></table>
@@ -1907,10 +2088,10 @@ const TUT_STEPS = [
     body: "Di Laporan kamu bisa melihat ringkasan arus kas. Tekan menunya." },
   { id: "laporan-summary", target: () => $("#laporanSummary"), title: "Ringkasan arus kas",
     body: "Pemasukan, pengeluaran, selisih, dan rincian per kategori ada di sini. Bisa diekspor ke CSV dan PDF juga." },
-  { id: "go-dompet", target: navTarget("dompet"), wait: "nav:dompet", title: "Terakhir, menu Dompet",
-    body: "Kamu mulai dengan dompet Tunai. Tekan menu Dompet." },
-  { id: "add-wallet", target: () => $("#addWallet"), finish: true, title: "Tambah dompet lain",
-    body: "Punya rekening bank atau e-wallet? Tambahkan di sini biar saldonya kepisah rapi. Tutorial selesai — selamat mencatat!" },
+  { id: "go-hutang", target: navTarget("hutang"), wait: "nav:hutang", title: "Terakhir, halaman Hutang",
+    body: "Hutang, piutang, dan cicilan barang punya halaman sendiri. Tekan menu Hutang." },
+  { id: "add-credit", target: () => $("#addCredit"), finish: true, title: "Beli barang nyicil?",
+    body: "Catat sebagai Kredit barang di sini, misalnya beli HP online nyicil. Dompet lain bisa ditambah dari menu layanan Dompet di Beranda. Tutorial selesai — selamat mencatat!" },
 ];
 function startTutorial(replay = false) {
   tutorial.active = true; tutorial.step = 0;
@@ -1961,7 +2142,7 @@ function skipTutorialStep() {
   const step = TUT_STEPS[tutorial.step];
   // pastikan halaman berikutnya masuk akal walau langkah dilewati
   const navPage = { "go-catat": "catat", "save": "beranda", "go-riwayat": "riwayat",
-                    "go-laporan": "laporan", "go-dompet": "dompet" }[step.id];
+                    "go-laporan": "laporan", "go-hutang": "hutang" }[step.id];
   tutorial.step++;
   if (navPage && page !== navPage) { page = navPage; renderNav(); render(); }
   showTutorialStep();

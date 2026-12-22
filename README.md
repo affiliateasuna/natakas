@@ -104,3 +104,17 @@ Bebas dipakai, diubah, dan dibagikan. Selamat mencatat!
 - Pengingat harian pukul 20.00 WIB, bisa diubah di Profil. Di web,
   notifikasi bergantung izin browser dan aplikasi yang terbuka/terpasang;
   pengingat di dalam aplikasi muncul di Beranda bila hari itu belum mencatat.
+
+## Kredit barang, halaman hutang sendiri, navigasi simetris (22 Desember 2026)
+
+- Beli barang nyicil, misalnya HP online, dicatat sebagai Kredit barang:
+  nama barang, toko/platform, harga total, uang muka, jumlah cicilan,
+  nominal per cicilan, tanggal mulai, dan jatuh tempo tiap bulan. Sisa
+  cicilan adalah hutang kredit, terpisah dari hutang biasa dan tidak masuk
+  pemasukan/pengeluaran. Uang muka dan tiap cicilan bisa dipilih mengurangi
+  dompet atau hanya mencatat progres.
+- Halaman Hutang berdiri sendiri berisi ringkasan dan daftar Kredit barang,
+  Hutang, dan Piutang. Beranda hanya ringkasan kecil yang menaut ke sana.
+- Navigasi bawah HP lima menu simetris: Beranda, Riwayat, tombol plus Catat
+  persis di tengah, Hutang, Laporan. Dompet ada di menu layanan Beranda dan
+  Profil lewat avatar.
