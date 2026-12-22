@@ -655,7 +655,7 @@ html[data-theme="dark"] .debt-day-total{color:#14213d}
 .debt-balance-grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .debt-credit{background:var(--blue-bg)}
 .debt-totals-3{grid-template-columns:repeat(3,minmax(0,1fr))}
-.debt-total-num{font-size:clamp(1.05rem,3.4vw,1.45rem);font-weight:900;overflow-wrap:anywhere}
+.debt-total-num{font-size:clamp(.92rem,3.4vw,1.45rem);font-weight:900;white-space:nowrap}
 .debt-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.7rem}
 .debt-actions .btn{width:100%;justify-content:center}
 .credit-meta-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.65rem;margin-top:1rem}
@@ -677,7 +677,7 @@ html[data-theme="dark"] .debt-day-total{color:#14213d}
   .debt-balance-grid-3{gap:.5rem}
   .debt-balance-grid-3 .debt-balance{padding:.75rem .55rem}
   .debt-balance-grid-3 .debt-balance span{font-size:.72rem}
-  .debt-balance-grid-3 .debt-balance strong{font-size:1rem}
+  .debt-balance-grid-3 .debt-balance strong{font-size:.92rem;white-space:nowrap}
 }
 @media (max-width:380px){
   .debt-balance-grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
