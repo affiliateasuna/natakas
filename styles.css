@@ -435,3 +435,211 @@ html[data-theme="dark"] h1{text-shadow:2px 2px 0 rgba(0,0,0,.65)}
 .summary-grid>div{min-width:0}
 .summary-grid .summary-num{font-size:1.02rem!important;white-space:nowrap}
 @media (max-width:520px){.summary-grid .summary-num{font-size:.92rem!important}}
+
+/* ---------- UI ala bank, style tetap comic, responsif semua device ---------- */
+:root{
+  --bank:#00529c; --bank-dark:#003a73; --bank-light:#e8f3ff; --orange:#f58220;
+  --ink:#14213d; --cream:#eef5ff; --paper:#ffffff; --muted:#5b6b82;
+  --radius:22px; --shadow:5px 5px 0 var(--ink); --shadow-sm:3px 3px 0 var(--ink);
+}
+html{-webkit-text-size-adjust:100%}
+body{
+  overflow-x:hidden;
+  background:
+    radial-gradient(circle at 8% 0%, rgba(0,82,156,.14) 0 120px, transparent 121px),
+    radial-gradient(circle at 96% 12%, rgba(245,130,32,.16) 0 100px, transparent 101px),
+    radial-gradient(#c9dcef 1.5px, transparent 1.6px), var(--cream);
+  background-size:auto,auto,22px 22px,auto;
+  font-family:"Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+h1,h2,h3,.brand{font-family:"Comic Sans MS","Chalkboard SE","Segoe UI Rounded",system-ui,sans-serif}
+h1{font-size:clamp(1.55rem,4vw,2.15rem);line-height:1.12}
+h2{font-size:clamp(1.05rem,2.6vw,1.3rem)}
+img,svg{max-width:100%}
+.layout{max-width:1440px;margin:0 auto;width:100%}
+.sidebar{
+  width:264px;flex-basis:264px;background:rgba(255,255,255,.72);
+  border-right:3px solid var(--ink);backdrop-filter:blur(8px);
+}
+.brand{color:var(--bank-dark)}
+.logo{background:linear-gradient(145deg,#ffe873,var(--yellow));color:var(--ink)}
+.nav-item{border-radius:16px;padding:.72rem .9rem}
+.nav-item.active{background:linear-gradient(90deg,var(--bank),#0877c9);color:#fff;transform:none}
+.nav-item.active .ic{stroke:#fff}
+.main-wrap{min-width:0;width:100%}
+.topbar{
+  position:sticky;top:0;z-index:35;max-width:1120px;
+  padding:.85rem clamp(.85rem,3vw,1.5rem) .65rem;
+  background:rgba(238,245,255,.9);backdrop-filter:blur(10px);
+  border-bottom:3px solid rgba(20,33,61,.14);border-radius:0 0 22px 22px;
+}
+.app{max-width:1120px;padding:.9rem clamp(.85rem,3vw,1.5rem) 7.5rem;width:100%}
+.page-head{margin:.25rem 0 1rem}
+.sub{margin-bottom:0;background:#fff}
+.card{padding:clamp(1rem,2.6vw,1.35rem);margin-bottom:1rem;min-width:0}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:.8rem;flex-wrap:wrap;margin-bottom:.9rem}
+.section-head h2{margin:0}
+.balance-card{
+  background:linear-gradient(135deg,var(--bank-dark) 0%,var(--bank) 52%,#0784c9 100%);
+  border-radius:28px;padding:clamp(1.15rem,3.5vw,1.7rem);box-shadow:7px 7px 0 var(--ink);
+}
+.balance-card::before{width:210px;height:210px;background:var(--yellow);right:-72px;top:-96px}
+.balance-card::after{width:132px;height:132px;background:var(--orange);right:86px;bottom:-82px}
+.balance-top{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.balance-label{font-size:.82rem}
+.balance-amount{font-size:clamp(2rem,7vw,3.35rem);line-height:1.08;overflow-wrap:anywhere}
+.balance-meta{font-size:.86rem;letter-spacing:.06em}
+.balance-strip{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.65rem;margin-top:1.15rem;
+  background:rgba(255,255,255,.15);border:2.5px solid rgba(255,255,255,.55);
+  border-radius:18px;padding:.8rem;
+}
+.balance-strip>div{min-width:0}
+.balance-strip span{display:block;font-size:.76rem;font-weight:800;opacity:.88;text-transform:uppercase;letter-spacing:.05em}
+.balance-strip strong{display:block;font-size:clamp(.88rem,2.7vw,1.08rem);overflow-wrap:anywhere}
+.service-card{padding-bottom:1.15rem}
+.service-grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.75rem}
+.service-item{
+  min-width:0;border:0;background:transparent;display:flex;flex-direction:column;align-items:center;
+  gap:.45rem;padding:.25rem .1rem;font-weight:900;font-size:.86rem;line-height:1.15;text-align:center;
+}
+.service-ico{
+  width:58px;height:58px;max-width:100%;aspect-ratio:1;border:3px solid var(--ink);border-radius:19px;
+  display:grid;place-items:center;box-shadow:var(--shadow-sm);transition:transform .15s ease;
+}
+.service-item:hover .service-ico{transform:translate(-1px,-2px) rotate(-2deg)}
+.service-item:active .service-ico{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+.service-ico .ic{width:28px;height:28px}
+.svc-in{background:var(--green-bg)} .svc-out{background:var(--red-bg)} .svc-tr{background:var(--blue-bg)}
+.svc-debt{background:#ffe873} .svc-wallet{background:#ffe3c2} .svc-report{background:#e4dcff}
+.svc-history{background:#d9f7ee} .svc-calc{background:#ffd6e7}
+.wallet-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.85rem;margin-bottom:1rem}
+.wallet-chip{margin:0;height:100%;align-items:center;border-radius:19px;padding:.9rem 1rem;min-width:0}
+.wallet-name{display:flex;align-items:center;gap:.55rem;min-width:0;text-align:left}
+.wallet-chip strong{white-space:nowrap}
+.metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.85rem}
+.metric{border:3px solid var(--ink);border-radius:19px;padding:.95rem;min-width:0;box-shadow:var(--shadow-sm)}
+.metric-in{background:var(--green-bg)} .metric-out{background:var(--red-bg)} .metric-net{background:var(--bank-light)}
+.metric-label{display:flex;align-items:center;gap:.35rem;color:var(--muted);font-size:.84rem;font-weight:900;margin-bottom:.3rem}
+.metric strong{display:block;font-size:clamp(1rem,3.2vw,1.35rem);overflow-wrap:anywhere}
+.debt-note{margin:-.35rem 0 .85rem}
+.debt-balance-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem}
+.debt-balance{border:3px solid var(--ink);border-radius:19px;padding:.95rem;min-width:0}
+.debt-balance span{display:block;color:var(--muted);font-size:.84rem;font-weight:900}
+.debt-balance strong{display:block;font-size:clamp(1.15rem,4vw,1.55rem);overflow-wrap:anywhere}
+.debt-owe{background:var(--red-bg)} .debt-owed{background:var(--green-bg)}
+.debt-flow-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.7rem;margin-top:.85rem}
+.debt-flow-grid>div{background:var(--bank-light);border:2.5px solid var(--ink);border-radius:16px;padding:.75rem;min-width:0}
+.debt-flow-grid span{display:block;color:var(--muted);font-size:.78rem;font-weight:900;line-height:1.25}
+.debt-flow-grid strong{display:block;margin-top:.2rem;overflow-wrap:anywhere}
+.debt-day-total{background:#ffe873;border:2.5px solid var(--ink);border-radius:999px;padding:.16rem .55rem;color:var(--ink);font-size:.76rem}
+.tx-list{display:flex;flex-direction:column;gap:.65rem}
+.tx-list .tx-row{margin:0}
+.tx-row{min-height:68px;border-radius:18px;padding:.72rem .9rem;min-width:0}
+.tx-main{min-width:0}
+.tx-title{display:block}
+.tx-amt{text-align:right;overflow-wrap:anywhere}
+.grid-3,.grid-2{min-width:0}
+.grid-3>* ,.grid-2>*{min-width:0}
+.seg button{min-width:0;flex:1 1 120px}
+.input,select.input,textarea.input{min-width:0}
+.amount-input{font-size:clamp(1.45rem,6vw,1.9rem)}
+.cat-report-head{flex-wrap:wrap}
+.chart-bars{width:100%;justify-content:center}
+.chart-bar{flex:0 1 18px;min-width:7px}
+.dialog{width:min(560px,calc(100vw - 2rem));max-height:min(90dvh,900px)}
+.bottom-nav{background:rgba(255,255,255,.96);backdrop-filter:blur(10px)}
+.bn-item{min-width:0;padding-inline:.1rem}
+.bn-item span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btn{max-width:100%;white-space:normal;text-align:center}
+.row-flex>.btn{flex:0 1 auto}
+.photo-grid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}
+.debt-totals{grid-template-columns:repeat(2,minmax(0,1fr))}
+.debt-totals .card{min-width:0;overflow-wrap:anywhere}
+
+@media (max-width:1024px){
+  .service-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:.9rem .6rem}
+  .wallet-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .debt-flow-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:820px){
+  .layout{display:block}
+  .sidebar{display:none}
+  .brand-mobile{display:flex}
+  .topbar{justify-content:flex-start;border-radius:0 0 20px 20px}
+  .bottom-nav{display:block}
+  .app{padding-bottom:7.5rem}
+  .service-ico{width:56px;height:56px}
+}
+@media (max-width:640px){
+  .wallet-grid{grid-template-columns:1fr}
+  .metric-grid{gap:.55rem}
+  .metric{padding:.75rem .65rem}
+  .metric-label{font-size:.76rem}
+  .balance-strip{gap:.45rem;padding:.7rem .6rem}
+  .grid-3{gap:.55rem}
+  .quick{padding:.75rem .45rem;font-size:.86rem}
+  .debt-balance-grid{gap:.6rem}
+  .tx-row{gap:.65rem;padding:.68rem .75rem}
+  .tx-ico{width:42px;height:42px}
+  .dialog-backdrop{padding:0;place-items:end center}
+  .dialog{width:100%;max-height:92dvh;border-radius:24px 24px 0 0;padding:1.1rem}
+}
+@media (max-width:520px){
+  .grid-2{grid-template-columns:1fr}
+  .service-grid{gap:.8rem .35rem}
+  .service-item{font-size:.78rem}
+  .service-ico{width:52px;height:52px;border-radius:17px}
+  .service-ico .ic{width:25px;height:25px}
+  .balance-meta{gap:.45rem .8rem}
+  .debt-flow-grid{gap:.55rem}
+  .debt-flow-grid>div{padding:.65rem}
+  .chart6{gap:.3rem}
+  .chart-val{font-size:.6rem}
+  .bn-item{font-size:.62rem}
+  .bn-catat{width:52px;height:52px}
+  .photo-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (max-width:380px){
+  .app{padding-inline:.7rem}
+  .topbar{padding-inline:.7rem}
+  .brand{font-size:1.2rem}
+  .logo{width:38px;height:38px}
+  .icon-btn,.avatar{width:40px;height:40px}
+  .top-actions{gap:.4rem}
+  .metric-grid{grid-template-columns:1fr}
+  .balance-strip{grid-template-columns:1fr}
+  .debt-balance-grid,.debt-flow-grid{grid-template-columns:1fr}
+  .service-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .service-ico{width:48px;height:48px}
+  .tx-photo-badge{display:none}
+  .seg button{flex-basis:92px;padding-inline:.35rem}
+}
+@media (min-width:821px){
+  .app{padding-bottom:3rem}
+}
+html[data-theme="dark"]{
+  --ink:#fff4d6; --cream:#101827; --paper:#1d2940; --muted:#b9c7dc;
+  --bank-light:#173653; --green-bg:#173d2a; --red-bg:#47241a; --blue-bg:#17394d;
+  --shadow:5px 5px 0 #000; --shadow-sm:3px 3px 0 #000;
+}
+html[data-theme="dark"] body{
+  background:
+    radial-gradient(circle at 8% 0%, rgba(0,82,156,.35) 0 120px, transparent 121px),
+    radial-gradient(circle at 96% 12%, rgba(245,130,32,.2) 0 100px, transparent 101px),
+    radial-gradient(#263650 1.5px, transparent 1.6px), var(--cream);
+  background-size:auto,auto,22px 22px,auto;
+}
+html[data-theme="dark"] .sidebar{background:rgba(16,24,39,.82)}
+html[data-theme="dark"] .topbar{background:rgba(16,24,39,.92)}
+html[data-theme="dark"] .brand{color:#fff}
+html[data-theme="dark"] .sub{background:#263650;color:var(--ink)}
+html[data-theme="dark"] .sub::after{background:#263650}
+html[data-theme="dark"] .bottom-nav{background:rgba(29,41,64,.97)}
+html[data-theme="dark"] .service-item{color:var(--ink)}
+html[data-theme="dark"] .debt-day-total{color:#14213d}
+@media (max-width:520px){
+  .balance-strip span{font-size:.66rem;letter-spacing:.02em}
+  .balance-strip strong{font-size:.84rem}
+  .service-item{font-size:.74rem}
+}
