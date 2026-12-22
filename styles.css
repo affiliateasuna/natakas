@@ -728,3 +728,16 @@ html[data-theme="dark"] .debt-day-total{color:#14213d}
   #chartMetricSeg{display:grid;grid-template-columns:1fr 1fr}
   #chartMetricSeg button{font-size:.88rem;padding:.5rem .3rem}
 }
+
+/* grafik banding: hijau pemasukan vs merah pengeluaran */
+.chart-legend{display:flex;gap:1.1rem;flex-wrap:wrap;font-weight:900;font-size:.86rem;margin:.15rem 0 .45rem}
+.chart-legend>span{display:inline-flex;align-items:center;gap:.45rem}
+.legend-line{display:inline-block;width:22px;height:5px;border:2px solid var(--ink);border-radius:99px;vertical-align:middle}
+.legend-green{background:var(--green)} .legend-red{background:var(--red)}
+.chart-tip-row{display:flex;align-items:center;gap:.45rem;font-weight:800}
+.chart-tip-row strong{margin-left:auto;padding-left:.8rem}
+.chart-tip-net{color:var(--muted);border-top:2px dashed var(--muted);margin-top:.3rem;padding-top:.3rem}
+@media (max-width:520px){
+  #chartMetricSeg button:first-child{grid-column:1/-1}
+}
+.chart-cross[hidden],.chart-tip[hidden],.chart-legend[hidden]{display:none}

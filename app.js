@@ -365,7 +365,7 @@ let resetCatatForm = true;
 let catatPreset = { type: "out", editId: null };
 let riwayatFilter = { type: "all", wallet: "all", q: "" };
 let laporanState = { period: "month", wallet: "all", from: "", to: "" };
-let chartState = { metric: "saldo", days: 30 };
+let chartState = { metric: "banding", days: 30 };
 
 function renderNav() {
   $("#sideNav").innerHTML = PAGES.map(p =>
@@ -1640,7 +1640,7 @@ function chart6MonthsHtml() {
 }
 /* ---------- grafik gaya trader ---------- */
 const CHART_RANGES = [["7","7H"],["30","30H"],["90","3B"],["180","6B"],["365","1T"]];
-const CHART_METRICS = [["saldo","Saldo"],["in","Pemasukan"],["out","Pengeluaran"],["net","Selisih"]];
+const CHART_METRICS = [["banding","Masuk vs Keluar"],["saldo","Saldo"],["in","Pemasukan"],["out","Pengeluaran"],["net","Selisih"]];
 function rpShort(n) {
   const a = Math.abs(n), s = n < 0 ? "-" : "";
   const fmt = v => (Math.round(v * 10) / 10).toString().replace(".", ",").replace(/,0$/, "");
@@ -1709,8 +1709,10 @@ function smoothPath(pts) {
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1],
           p3 = pts[Math.min(pts.length - 1, i + 2)];
-    d += ` C${f(p1.x + (p2.x - p0.x) / 6)},${f(p1.y + (p2.y - p0.y) / 6)}`
-       + ` ${f(p2.x - (p3.x - p1.x) / 6)},${f(p2.y - (p3.y - p1.y) / 6)} ${f(p2.x)},${f(p2.y)}`;
+    const loY = Math.min(p1.y, p2.y), hiY = Math.max(p1.y, p2.y);
+    const clampY = v => Math.max(loY, Math.min(hiY, v));
+    d += ` C${f(p1.x + (p2.x - p0.x) / 6)},${f(clampY(p1.y + (p2.y - p0.y) / 6))}`
+       + ` ${f(p2.x - (p3.x - p1.x) / 6)},${f(clampY(p2.y - (p3.y - p1.y) / 6))} ${f(p2.x)},${f(p2.y)}`;
   }
   return d;
 }
@@ -1722,6 +1724,10 @@ function traderChartHtml() {
       ${CHART_METRICS.map(([v, l]) => `<button type="button" data-chart-metric="${v}" class="${chartState.metric === v ? "active" : ""}" aria-pressed="${chartState.metric === v}">${l}</button>`).join("")}
     </div>
     <div class="chart-headline"><span class="chart-big" id="chartBig"></span><span class="chart-chg" id="chartChg"></span></div>
+    <div class="chart-legend" id="chartLegend" hidden>
+      <span><span class="legend-line legend-green"></span> Pemasukan</span>
+      <span><span class="legend-line legend-red"></span> Pengeluaran</span>
+    </div>
     <div class="chart-wrap" id="chartWrap"></div>
     <div class="seg seg-sm chart-ranges" role="group" aria-label="Rentang waktu grafik" id="chartRangeSeg">
       ${CHART_RANGES.map(([v, l]) => `<button type="button" data-chart-days="${v}" class="${chartState.days === Number(v) ? "active" : ""}" aria-pressed="${chartState.days === Number(v)}">${l}</button>`).join("")}
@@ -1731,18 +1737,23 @@ function traderChartHtml() {
 function drawTraderChart(animate = true) {
   const wrap = $("#chartWrap"); if (!wrap) return;
   const metric = chartState.metric, days = chartState.days;
-  const data = chartSeries(metric, days, laporanState.wallet);
+  const banding = metric === "banding";
+  const dataIn = banding ? chartSeries("in", days, laporanState.wallet) : null;
+  const dataOut = banding ? chartSeries("out", days, laporanState.wallet) : null;
+  const data = banding ? dataIn : chartSeries(metric, days, laporanState.wallet);
   const W = Math.max(280, wrap.clientWidth || 320), H = W < 480 ? 215 : 255;
   const padL = 6, padR = 54, padT = 16, padB = 28;
   const iw = W - padL - padR, ih = H - padT - padB;
   let min = Math.min(...data.map(d => d.value)), max = Math.max(...data.map(d => d.value));
+  if (banding) { min = 0; max = Math.max(max, ...dataOut.map(d => d.value)); }
   if (metric !== "saldo") min = Math.min(min, 0);
   if (max === min) { max += Math.max(1, Math.abs(max) * 0.05); min -= Math.max(1, Math.abs(min) * 0.05); }
   const padV = (max - min) * 0.14; max += padV; min -= padV;
-  if (metric === "in" || metric === "out") min = Math.min(min, 0);
+  if (metric === "in" || metric === "out" || banding) min = 0;
   const X = i => padL + iw * (data.length === 1 ? 0.5 : i / (data.length - 1));
   const Y = v => padT + ih * (1 - (v - min) / (max - min));
   const pts = data.map((d, i) => ({ x: X(i), y: Y(d.value), key: d.key, value: d.value }));
+  const ptsOut = banding ? dataOut.map((d, i) => ({ x: X(i), y: Y(d.value), key: d.key, value: d.value })) : null;
   const first = data[0].value, last = data[data.length - 1].value;
   const up = metric === "out" ? false : metric === "in" ? true : last >= first;
   const col = up ? "var(--green)" : "var(--red)";
@@ -1763,32 +1774,51 @@ function drawTraderChart(animate = true) {
   }).join("");
   const line = smoothPath(pts);
   const area = `${line} L${X(data.length - 1).toFixed(1)},${(padT + ih).toFixed(1)} L${X(0).toFixed(1)},${(padT + ih).toFixed(1)} Z`;
+  const lineOut = banding ? smoothPath(ptsOut) : "";
+  const areaOut = banding ? `${lineOut} L${X(data.length - 1).toFixed(1)},${(padT + ih).toFixed(1)} L${X(0).toFixed(1)},${(padT + ih).toFixed(1)} Z` : "";
   const lastPt = pts[pts.length - 1];
+  const lastPtOut = banding ? ptsOut[ptsOut.length - 1] : null;
+  const totalIn = banding ? dataIn.reduce((sum, d) => sum + d.value, 0) : 0;
+  const totalOut = banding ? dataOut.reduce((sum, d) => sum + d.value, 0) : 0;
   wrap.innerHTML = `
   <svg class="trader-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"
-       aria-label="Grafik ${CHART_METRICS.find(m => m[0] === metric)[1]} ${days} hari terakhir, nilai terakhir ${rp(last)}">
+       aria-label="Grafik ${CHART_METRICS.find(m => m[0] === metric)[1]} ${days} hari terakhir, ${banding ? `total pemasukan ${rp(totalIn)}, total pengeluaran ${rp(totalOut)}` : `nilai terakhir ${rp(last)}`}">
     <defs><linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" style="stop-color:${col};stop-opacity:.42"/>
-      <stop offset="100%" style="stop-color:${col};stop-opacity:.02"/>
+      <stop offset="0%" style="stop-color:${banding ? "var(--green)" : col};stop-opacity:${banding ? ".30" : ".42"}"/>
+      <stop offset="100%" style="stop-color:${banding ? "var(--green)" : col};stop-opacity:.02"/>
+    </linearGradient>
+    <linearGradient id="chartGradOut" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" style="stop-color:var(--red);stop-opacity:.30"/>
+      <stop offset="100%" style="stop-color:var(--red);stop-opacity:.02"/>
     </linearGradient></defs>
     ${grid}${zeroLine}
+    ${banding ? `<path d="${areaOut}" fill="url(#chartGradOut)" class="chart-area"/>` : ""}
     <path d="${area}" fill="url(#chartGrad)" class="chart-area"/>
-    <path d="${line}" fill="none" style="stroke:${col}" class="chart-line"/>
-    <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="9" style="fill:${col}" class="chart-pulse"/>
-    <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="4.5" style="fill:${col}" class="chart-dot"/>
+    ${banding ? `<path d="${lineOut}" fill="none" style="stroke:var(--red)" class="chart-line chart-line-out"/>` : ""}
+    <path d="${line}" fill="none" style="stroke:${banding ? "var(--green)" : col}" class="chart-line"/>
+    <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="9" style="fill:${banding ? "var(--green)" : col}" class="chart-pulse"/>
+    ${banding ? `<circle cx="${lastPtOut.x.toFixed(1)}" cy="${lastPtOut.y.toFixed(1)}" r="9" style="fill:var(--red)" class="chart-pulse"/>
+    <circle cx="${lastPtOut.x.toFixed(1)}" cy="${lastPtOut.y.toFixed(1)}" r="4.5" style="fill:var(--red)" class="chart-dot"/>` : ""}
+    <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="4.5" style="fill:${banding ? "var(--green)" : col}" class="chart-dot"/>
     <g class="chart-cross" hidden>
       <line y1="${padT}" y2="${padT + ih}" class="chart-cross-line"/>
-      <circle r="5.5" style="fill:${col}" class="chart-dot"/>
+      ${banding ? `<circle r="5.5" style="fill:var(--red)" class="chart-dot chart-cross-out"/>` : ""}
+      <circle r="5.5" style="fill:${banding ? "var(--green)" : col}" class="chart-dot chart-cross-in"/>
     </g>
     ${xLabels}
     <rect class="chart-hit" x="0" y="0" width="${W}" height="${H}" fill="transparent"/>
   </svg>
   <div class="chart-tip" hidden></div>`;
-  const big = $("#chartBig"), chg = $("#chartChg");
+  const big = $("#chartBig"), chg = $("#chartChg"), legend = $("#chartLegend");
+  if (legend) legend.hidden = !banding;
   const totalRange = data.reduce((s, d) => s + d.value, 0);
-  if (big) big.textContent = rp(metric === "saldo" ? last : totalRange);
+  if (big) big.textContent = rp(banding ? totalIn - totalOut : metric === "saldo" ? last : totalRange);
   if (chg) {
-    if (metric === "saldo") {
+    if (banding) {
+      const diff = totalIn - totalOut;
+      chg.className = "chart-chg " + (diff >= 0 ? "chg-up" : "chg-down");
+      chg.innerHTML = `${icon(diff >= 0 ? "arrowUpRight" : "arrowDownLeft")} selisih ${hide ? "•••" : rpPlain(diff)} · masuk ${hide ? "•••" : rpPlain(totalIn)} · keluar ${hide ? "•••" : rpPlain(totalOut)}`;
+    } else if (metric === "saldo") {
       const diff = last - first;
       const pct = first !== 0 ? Math.abs(diff / Math.abs(first) * 100) : null;
       chg.className = "chart-chg " + (diff >= 0 ? "chg-up" : "chg-down");
@@ -1798,15 +1828,16 @@ function drawTraderChart(animate = true) {
       chg.innerHTML = `${icon("chart")} rata-rata ${hide ? "•••" : rpPlain(Math.round(totalRange / days))}/hari`;
     }
   }
-  const lineEl = $(".chart-line", wrap);
-  if (animate && lineEl && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    const len = lineEl.getTotalLength();
-    lineEl.style.strokeDasharray = len;
-    lineEl.style.strokeDashoffset = len;
-    lineEl.getBoundingClientRect();
-    lineEl.style.transition = "stroke-dashoffset .9s ease";
-    lineEl.style.strokeDashoffset = "0";
-    setTimeout(() => { lineEl.style.strokeDasharray = "none"; lineEl.style.transition = ""; }, 950);
+  if (animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    $$(".chart-line", wrap).forEach(lineEl => {
+      const len = lineEl.getTotalLength();
+      lineEl.style.strokeDasharray = len;
+      lineEl.style.strokeDashoffset = len;
+      lineEl.getBoundingClientRect();
+      lineEl.style.transition = "stroke-dashoffset .9s ease";
+      lineEl.style.strokeDashoffset = "0";
+      setTimeout(() => { lineEl.style.strokeDasharray = "none"; lineEl.style.transition = ""; }, 950);
+    });
   }
   const hit = $(".chart-hit", wrap), cross = $(".chart-cross", wrap), tip = $(".chart-tip", wrap);
   const metricLabel = CHART_METRICS.find(m => m[0] === metric)[1];
@@ -1817,17 +1848,27 @@ function drawTraderChart(animate = true) {
     i = Math.max(0, Math.min(data.length - 1, i));
     const p = pts[i];
     cross.hidden = false;
-    const cl = $(".chart-cross-line", cross), cd = $("circle", cross);
+    const cl = $(".chart-cross-line", cross), cd = $(".chart-cross-in", cross);
     cl.setAttribute("x1", p.x); cl.setAttribute("x2", p.x);
     cd.setAttribute("cx", p.x); cd.setAttribute("cy", p.y);
     const d = new Date(p.key + "T12:00:00Z");
     const tgl = new Intl.DateTimeFormat("id-ID", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(d);
-    tip.innerHTML = `<span class="chart-tip-date">${tgl}</span><strong>${metricLabel}: ${rp(p.value)}</strong>`;
+    if (banding) {
+      const po = ptsOut[i], cdo = $(".chart-cross-out", cross);
+      if (cdo) { cdo.setAttribute("cx", po.x); cdo.setAttribute("cy", po.y); }
+      tip.innerHTML = `<span class="chart-tip-date">${tgl}</span>`
+        + `<span class="chart-tip-row"><span class="legend-line legend-green"></span>Pemasukan <strong>${rp(p.value)}</strong></span>`
+        + `<span class="chart-tip-row"><span class="legend-line legend-red"></span>Pengeluaran <strong>${rp(po.value)}</strong></span>`
+        + `<span class="chart-tip-row chart-tip-net">Selisih <strong>${rp(p.value - po.value)}</strong></span>`;
+    } else {
+      tip.innerHTML = `<span class="chart-tip-date">${tgl}</span><strong>${metricLabel}: ${rp(p.value)}</strong>`;
+    }
     tip.hidden = false;
     const tipW = tip.offsetWidth;
     const leftPx = p.x * (r.width / W);
     tip.style.left = Math.max(2, Math.min(r.width - tipW - 2, leftPx - tipW / 2)) + "px";
-    tip.style.top = Math.max(2, p.y * (r.height / H) - tip.offsetHeight - 14) + "px";
+    const topY = banding ? Math.min(p.y, ptsOut[i].y) : p.y;
+    tip.style.top = Math.max(2, topY * (r.height / H) - tip.offsetHeight - 14) + "px";
   };
   const hideTip = () => { cross.hidden = true; tip.hidden = true; };
   hit.addEventListener("pointerdown", e => { hit.setPointerCapture(e.pointerId); showAt(e.clientX); });
