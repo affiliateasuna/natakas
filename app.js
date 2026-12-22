@@ -30,21 +30,132 @@ function seedState() {
     messages: [{ id: uid(), from: "System", title: "Selamat datang di NataKas!",
       body: "Halo! Terima kasih sudah memakai NataKas. Mulai catat pemasukan dan pengeluaranmu lewat tombol Catat. Datamu tersimpan aman di browser ini — jangan lupa ekspor cadangan JSON di menu Profil sesekali ya.",
       at: new Date().toISOString(), read: false }],
-    tutorialDone: false,
+    tutorialDone: false, budgets: {}, goals: [], recurring: [],
+  };
+}
+const safeColor = c => /^#[0-9a-fA-F]{6}$/.test(c || "") ? c : "#FFD93D";
+const safeIcon = i => [...String(i || "🧾").replace(/[<>&"']/g, "")].slice(0, 2).join("") || "🧾";
+const safeAmount = n => { const v = Math.round(Number(n) || 0); return Number.isFinite(v) ? v : 0; };
+function normalizeState(raw) {
+  const seed = seedState();
+  if (!raw || typeof raw !== "object") return seed;
+  const wallets = (Array.isArray(raw.wallets) ? raw.wallets : [])
+    .filter(w => w && typeof w === "object" && w.id)
+    .map(w => ({ id: String(w.id), name: String(w.name || "Dompet"), type: String(w.type || "Cash"),
+                 color: safeColor(w.color), initial: safeAmount(w.initial) }));
+  const categories = (Array.isArray(raw.categories) ? raw.categories : [])
+    .filter(c => c && typeof c === "object" && c.id && (c.type === "in" || c.type === "out"))
+    .map(c => ({ id: String(c.id), name: String(c.name || "Kategori"), icon: safeIcon(c.icon),
+                 color: safeColor(c.color), type: c.type }));
+  const transactions = (Array.isArray(raw.transactions) ? raw.transactions : [])
+    .filter(t => t && typeof t === "object" && t.id && ["in","out","transfer"].includes(t.type)
+                 && safeAmount(t.amount) > 0 && !Number.isNaN(new Date(t.at).getTime()))
+    .map(t => ({ id: String(t.id), type: t.type, amount: safeAmount(t.amount),
+                 walletId: t.walletId ? String(t.walletId) : null,
+                 toWalletId: t.type === "transfer" && t.toWalletId ? String(t.toWalletId) : null,
+                 categoryId: t.categoryId ? String(t.categoryId) : null,
+                 title: String(t.title || ""), at: new Date(t.at).toISOString() }));
+  const messages = (Array.isArray(raw.messages) ? raw.messages : [])
+    .filter(m => m && typeof m === "object" && m.id)
+    .map(m => ({ id: String(m.id), from: String(m.from || "System"), title: String(m.title || ""),
+                 body: String(m.body || ""), at: m.at || new Date().toISOString(), read: !!m.read }));
+  return {
+    profile: { name: String(raw.profile?.name || ""), hideAmounts: !!raw.profile?.hideAmounts,
+               notif: !!raw.profile?.notif,
+               theme: ["light","dark","auto"].includes(raw.profile?.theme) ? raw.profile.theme : "auto",
+               pinHash: /^[0-9a-f]{64}$/.test(raw.profile?.pinHash || "") ? raw.profile.pinHash : "",
+               lastWalletId: raw.profile?.lastWalletId ? String(raw.profile.lastWalletId) : "",
+               lastCategoryOut: raw.profile?.lastCategoryOut ? String(raw.profile.lastCategoryOut) : "",
+               lastCategoryIn: raw.profile?.lastCategoryIn ? String(raw.profile.lastCategoryIn) : "",
+               lastExportAt: raw.profile?.lastExportAt || "" },
+    wallets: wallets.length ? wallets : seed.wallets,
+    categories: categories.length ? categories : seed.categories,
+    transactions, messages, tutorialDone: !!raw.tutorialDone,
+    budgets: Object.fromEntries(Object.entries(
+      raw.budgets && typeof raw.budgets === "object" ? raw.budgets : {})
+      .filter(([, v]) => safeAmount(v) > 0).map(([k, v]) => [String(k), safeAmount(v)])),
+    goals: (Array.isArray(raw.goals) ? raw.goals : [])
+      .filter(g => g && typeof g === "object" && g.id && safeAmount(g.target) > 0)
+      .map(g => ({ id: String(g.id), name: String(g.name || "Target"), icon: safeIcon(g.icon || "🎯"),
+                   target: safeAmount(g.target), saved: Math.max(0, safeAmount(g.saved)) })),
+    recurring: (Array.isArray(raw.recurring) ? raw.recurring : [])
+      .filter(r => r && typeof r === "object" && r.id && ["in","out"].includes(r.type)
+                   && safeAmount(r.amount) > 0 && !Number.isNaN(new Date(r.nextAt).getTime()))
+      .map(r => ({ id: String(r.id), type: r.type, amount: safeAmount(r.amount),
+                   walletId: r.walletId ? String(r.walletId) : null,
+                   categoryId: r.categoryId ? String(r.categoryId) : null,
+                   title: String(r.title || ""), freq: r.freq === "weekly" ? "weekly" : "monthly",
+                   nextAt: new Date(r.nextAt).toISOString() })),
   };
 }
 let state;
-try { state = JSON.parse(localStorage.getItem(LS_KEY)) || seedState(); }
+try { state = normalizeState(JSON.parse(localStorage.getItem(LS_KEY))); }
 catch { state = seedState(); }
-if (!state.wallets?.length) state = seedState();
-function save() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+let saveWarned = false;
+function save() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+  catch {
+    if (!saveWarned) { saveWarned = true;
+      setTimeout(() => toast("Penyimpanan browser penuh/diblokir — ekspor cadangan JSON sekarang ya"), 300); }
+  }
+}
 save();
+
+/* ---------- tema, PIN, transaksi berulang ---------- */
+function applyTheme() {
+  const t = state.profile.theme || "auto";
+  const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+async function hashPin(pin) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("natakas:" + pin));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+let pinUnlocked = false;
+function showPinLock() {
+  const root = $("#dialogRoot");
+  root.innerHTML = `<div class="dialog-backdrop pin-backdrop"><div class="dialog pin-dialog" role="dialog" aria-modal="true" aria-label="Masukkan PIN">
+    <div class="logo" style="margin:0 auto .8rem">N</div>
+    <h2 style="text-align:center">NataKas terkunci</h2>
+    <p class="muted" style="text-align:center">Masukkan PIN 4-6 angka kamu.</p>
+    <input class="input amount-input" id="pinInput" type="password" inputmode="numeric" autocomplete="off"
+      maxlength="6" placeholder="••••" style="text-align:center" aria-label="PIN">
+    <p class="muted small" id="pinError" style="text-align:center;color:var(--red);min-height:1.2em"></p>
+    <button type="button" class="btn btn-primary btn-block" id="pinOpen">Buka</button>
+    <p class="muted small" style="text-align:center;margin-top:.8rem">Lupa PIN? Data hanya bisa dibuka lagi dari file cadangan JSON yang pernah kamu ekspor, setelah data aplikasi dihapus dari pengaturan browser.</p>
+  </div></div>`;
+  const input = $("#pinInput"); input.focus();
+  const tryOpen = async () => {
+    if (await hashPin(input.value.trim()) === state.profile.pinHash) {
+      pinUnlocked = true; root.innerHTML = ""; toast("Selamat datang kembali 👋");
+      if (!state.tutorialDone) setTimeout(() => startTutorial(false), 600);
+    } else { $("#pinError").textContent = "PIN salah, coba lagi ya."; input.value = ""; input.focus(); }
+  };
+  $("#pinOpen").addEventListener("click", tryOpen);
+  input.addEventListener("keydown", e => { if (e.key === "Enter") tryOpen(); });
+}
+function runRecurring() {
+  let created = 0;
+  for (const r of state.recurring) {
+    let guard = 0;
+    while (new Date(r.nextAt).getTime() <= Date.now() && guard++ < 24) {
+      state.transactions.push({ id: uid(), type: r.type, amount: r.amount, walletId: r.walletId,
+        toWalletId: null, categoryId: r.categoryId, title: r.title || "Transaksi berulang", at: r.nextAt });
+      const d = new Date(r.nextAt);
+      if (r.freq === "weekly") d.setDate(d.getDate() + 7); else d.setMonth(d.getMonth() + 1);
+      r.nextAt = d.toISOString(); created++;
+    }
+  }
+  if (created) { save(); setTimeout(() => toast(`${created} transaksi berulang tercatat otomatis ✅`), 800); }
+}
 
 /* ---------- format ---------- */
 const rpFmt = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 });
 function rp(n) { return state.profile.hideAmounts ? "Rp ••••••" : rpFmt.format(Math.round(n || 0)); }
 function rpPlain(n) { return rpFmt.format(Math.round(n || 0)); }
 const TZ = "Asia/Jakarta";
+const fmtRibuan = n => n ? Number(n).toLocaleString("id-ID") : "";
+const parseNominal = v => Number(String(v).replace(/[^0-9]/g, "")) || 0;
 function fmtDate(iso) {
   return new Intl.DateTimeFormat("id-ID", { timeZone: TZ, day: "numeric", month: "short", year: "numeric" }).format(new Date(iso));
 }
@@ -108,8 +219,9 @@ const PAGES = [
   { id: "profil", label: "Profil", icon: "🙂" },
 ];
 let page = "beranda";
+let resetCatatForm = true;
 let catatPreset = { type: "out", editId: null };
-let riwayatFilter = { type: "all", wallet: "all" };
+let riwayatFilter = { type: "all", wallet: "all", q: "" };
 let laporanState = { period: "month", wallet: "all", from: "", to: "" };
 
 function renderNav() {
@@ -128,15 +240,23 @@ function renderNav() {
   $("#avatarBtn").textContent = (state.profile.name || "H").trim().charAt(0).toUpperCase() || "H";
 }
 function go(p) {
+  if (p === "catat") resetCatatForm = true;
   page = p; renderNav(); render();
   window.scrollTo({ top: 0 });
   tutorialOnNavigate(p);
 }
-function toast(msg) {
+function toast(msg, action) {
   const el = document.createElement("div");
-  el.className = "toast"; el.textContent = msg;
+  el.className = "toast";
+  const span = document.createElement("span"); span.textContent = msg; el.appendChild(span);
+  if (action) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "toast-action"; b.textContent = action.label;
+    b.addEventListener("click", () => { action.fn(); el.remove(); });
+    el.appendChild(b);
+  }
   $("#toastRoot").appendChild(el);
-  setTimeout(() => el.remove(), 2600);
+  setTimeout(() => el.remove(), action ? 6000 : 2600);
 }
 
 /* ---------- komponen kecil ---------- */
@@ -156,7 +276,7 @@ function txRow(t) {
     ? `${walletName(t.walletId)} → ${walletName(t.toWalletId)} · ${fmtTime(t.at)}`
     : `${cat?.name || "Tanpa kategori"} · ${walletName(t.walletId)} · ${fmtTime(t.at)}`;
   return `<button type="button" class="tx-row" data-tx="${t.id}" aria-label="Ubah transaksi ${esc(title)}">
-    <span class="tx-ico" style="background:${bg}" aria-hidden="true">${icon}</span>
+    <span class="tx-ico" style="background:${bg}" aria-hidden="true">${esc(icon)}</span>
     <span class="tx-main"><span class="tx-title">${esc(title)}</span><br><span class="muted small">${esc(sub)}</span></span>
     <span class="tx-amt ${cls}">${amt}</span></button>`;
 }
@@ -196,18 +316,44 @@ function viewBeranda() {
   </div>
   <section class="card" aria-label="Ringkasan bulan ini">
     <h2>${monthLabel()}</h2>
-    <div class="grid-2">
-      <div><div class="muted small">Pemasukan</div><div class="pos" style="font-size:1.3rem;font-weight:900">${rp(sumType(monthTx, "in"))}</div></div>
-      <div><div class="muted small">Pengeluaran</div><div class="neg" style="font-size:1.3rem;font-weight:900">${rp(sumType(monthTx, "out"))}</div></div>
+    <div class="grid-3">
+      <div><div class="muted small">Pemasukan</div><div class="pos" style="font-size:1.15rem;font-weight:900">${rp(sumType(monthTx, "in"))}</div></div>
+      <div><div class="muted small">Pengeluaran</div><div class="neg" style="font-size:1.15rem;font-weight:900">${rp(sumType(monthTx, "out"))}</div></div>
+      <div><div class="muted small">Selisih</div><div class="${sumType(monthTx,"in")-sumType(monthTx,"out")>=0?"pos":"neg"}" style="font-size:1.15rem;font-weight:900">${rp(sumType(monthTx, "in") - sumType(monthTx, "out"))}</div></div>
     </div>
+    ${budgetSummaryHtml(monthTx)}
   </section>
+  ${backupReminderHtml()}
   <section aria-label="Transaksi terbaru">
     <div class="row-flex"><h2>Transaksi terbaru</h2><span class="spacer"></span>
     <button type="button" class="btn btn-sm" data-goto-riwayat>Lihat semua</button></div>
     ${recent.length ? recent.map(txRow).join("") : `<div class="card empty">Belum ada transaksi. Mulai catat sekarang!</div>`}
   </section>`;
 }
+function budgetSummaryHtml(monthTx) {
+  const entries = Object.entries(state.budgets || {});
+  if (!entries.length) return "";
+  const spent = {};
+  for (const t of monthTx) if (t.type === "out" && t.categoryId) spent[t.categoryId] = (spent[t.categoryId] || 0) + t.amount;
+  const over = entries.filter(([id, limit]) => (spent[id] || 0) > limit);
+  const near = entries.filter(([id, limit]) => (spent[id] || 0) <= limit && (spent[id] || 0) >= limit * 0.8);
+  if (!over.length && !near.length)
+    return `<p class="muted small" style="margin-top:.7rem">🎯 Anggaran bulan ini aman.</p>`;
+  return `<div style="margin-top:.7rem">${over.map(([id, limit]) =>
+    `<p class="neg" style="font-weight:900">⚠️ Anggaran ${esc(categoryOf(id)?.name || "kategori")} lewat: ${rp(spent[id] || 0)} dari ${rp(limit)}</p>`).join("")}
+    ${near.map(([id, limit]) =>
+    `<p style="font-weight:900">⏳ Anggaran ${esc(categoryOf(id)?.name || "kategori")} hampir habis: ${rp(spent[id] || 0)} dari ${rp(limit)}</p>`).join("")}</div>`;
+}
+function backupReminderHtml() {
+  if (!state.transactions.length) return "";
+  const last = state.profile.lastExportAt ? new Date(state.profile.lastExportAt).getTime() : 0;
+  if (Date.now() - last < 30 * 864e5) return "";
+  return `<div class="warn">💾 ${last ? "Cadangan datamu sudah lebih dari 30 hari." : "Kamu belum pernah mencadangkan data."}
+    Ekspor JSON di menu Profil ya, biar data aman kalau HP/browser bermasalah.
+    <button type="button" class="btn btn-sm" data-goto-profil style="margin-left:.5rem">Ke Profil</button></div>`;
+}
 function bindBeranda() {
+  $("[data-goto-profil]")?.addEventListener("click", () => go("profil"));
   $("#eyeInline")?.addEventListener("click", toggleHide);
   $$("[data-quick]").forEach(b => b.addEventListener("click", () => {
     catatPreset = { type: b.dataset.quick, editId: null }; go("catat");
@@ -246,15 +392,19 @@ function freshForm() {
   const edit = catatPreset.editId ? state.transactions.find(t => t.id === catatPreset.editId) : null;
   if (edit) return { ...edit };
   const type = catatPreset.type || "out";
+  const lastWallet = state.wallets.find(w => w.id === state.profile.lastWalletId);
+  const lastCatId = type === "in" ? state.profile.lastCategoryIn : state.profile.lastCategoryOut;
   return {
     id: null, type, amount: 0,
-    walletId: state.wallets[0]?.id, toWalletId: state.wallets[1]?.id || state.wallets[0]?.id,
-    categoryId: state.categories.find(c => c.type === (type === "in" ? "in" : "out"))?.id || null,
+    walletId: lastWallet?.id || state.wallets[0]?.id,
+    toWalletId: state.wallets.find(w => w.id !== (lastWallet?.id || state.wallets[0]?.id))?.id || state.wallets[0]?.id,
+    categoryId: state.categories.find(c => c.id === lastCatId && c.type === (type === "in" ? "in" : "out"))?.id
+      || state.categories.find(c => c.type === (type === "in" ? "in" : "out"))?.id || null,
     title: "", at: new Date().toISOString(),
   };
 }
 function viewCatat() {
-  form = freshForm();
+  if (resetCatatForm || !form) { form = freshForm(); resetCatatForm = false; }
   const editing = !!form.id;
   return `
   <h1>${editing ? "Ubah Transaksi" : "Catat Transaksi"}</h1>
@@ -267,9 +417,13 @@ function viewCatat() {
     </div>
     <div class="field">
       <label for="amountInput">Nominal (Rp)</label>
-      <input class="input amount-input" id="amountInput" type="number" inputmode="numeric" min="0" step="any" placeholder="0" value="${form.amount || ""}">
+      <div class="amount-wrap">
+        <input class="input amount-input" id="amountInput" type="text" inputmode="numeric" autocomplete="off" placeholder="0" value="${fmtRibuan(form.amount)}" aria-label="Nominal rupiah">
+        <button type="button" class="btn calc-open" id="calcBtn" aria-label="Buka kalkulator" title="Kalkulator">🧮</button>
+      </div>
       <div class="chips" aria-label="Nominal cepat">
         ${[5000,10000,20000,50000,100000].map(v => `<button type="button" class="chip" data-add="${v}">+${v/1000}rb</button>`).join("")}
+        <button type="button" class="chip" data-set="0">Hapus</button>
       </div>
     </div>
     <div id="walletArea"></div>
@@ -329,7 +483,7 @@ function renderCatatParts() {
       <span class="spacer"></span><button type="button" class="btn btn-sm" id="manageCat">Kelola</button></div>
       <div class="cat-grid" style="margin-top:.6rem" id="catGrid">
         ${cats.length ? cats.map(c => `<button type="button" class="cat-chip ${c.id===form.categoryId?"active":""}" data-cat="${c.id}" aria-pressed="${c.id===form.categoryId}">
-          <span class="cat-ico" style="background:${c.color}" aria-hidden="true">${c.icon}</span>${esc(c.name)}</button>`).join("")
+          <span class="cat-ico" style="background:${c.color}" aria-hidden="true">${esc(c.icon)}</span>${esc(c.name)}</button>`).join("")
         : `<span class="muted">Belum ada kategori. Tekan Kelola untuk menambah.</span>`}
       </div></div>`;
     $$("#catGrid [data-cat]").forEach(b => b.addEventListener("click", () => {
@@ -341,7 +495,7 @@ function renderCatatParts() {
 }
 function validateCatat() {
   const btn = $("#saveTx"); if (!btn) return;
-  const ok = form.amount > 0 && form.walletId &&
+  const ok = Math.round(form.amount) >= 1 && form.walletId &&
     (form.type !== "transfer" || (state.wallets.length >= 2 && form.toWalletId && form.toWalletId !== form.walletId));
   btn.disabled = !ok;
 }
@@ -351,10 +505,21 @@ function bindCatat() {
     form.type = b.dataset.type; renderCatatParts(); tutorialNotify("type");
   }));
   const amt = $("#amountInput");
-  amt.addEventListener("input", () => { form.amount = Number(amt.value) || 0; validateCatat(); tutorialNotify("amount"); });
+  amt.addEventListener("input", () => {
+    form.amount = parseNominal(amt.value);
+    amt.value = fmtRibuan(form.amount);
+    validateCatat(); tutorialNotify("amount");
+  });
   $$("[data-add]").forEach(b => b.addEventListener("click", () => {
-    form.amount = (Number(amt.value) || 0) + Number(b.dataset.add);
-    amt.value = form.amount; validateCatat(); tutorialNotify("amount");
+    form.amount = parseNominal(amt.value) + Number(b.dataset.add);
+    amt.value = fmtRibuan(form.amount); validateCatat(); tutorialNotify("amount");
+  }));
+  $$("[data-set]").forEach(b => b.addEventListener("click", () => {
+    form.amount = Number(b.dataset.set);
+    amt.value = fmtRibuan(form.amount); validateCatat(); tutorialNotify("amount");
+  }));
+  $("#calcBtn")?.addEventListener("click", () => openCalculator(v => {
+    form.amount = v; amt.value = fmtRibuan(v); validateCatat(); tutorialNotify("amount");
   }));
   $("#titleInput").addEventListener("input", e => form.title = e.target.value);
   $("#timeToggle").addEventListener("click", () => { $("#timeInput").hidden = !$("#timeInput").hidden; });
@@ -365,11 +530,26 @@ function bindCatat() {
   $("#deleteTx")?.addEventListener("click", () => confirmDialog(
     "Hapus transaksi?", "Transaksi ini akan dihapus dan saldo dompet terkoreksi otomatis.", "Ya, hapus",
     () => {
+      const removed = state.transactions.find(t => t.id === form.id);
       state.transactions = state.transactions.filter(t => t.id !== form.id);
-      save(); toast("Transaksi dihapus"); catatPreset = { type: "out", editId: null }; go("riwayat");
+      save(); catatPreset = { type: "out", editId: null }; go("riwayat");
+      toast("Transaksi dihapus", { label: "Urungkan", fn: () => {
+        if (removed) { state.transactions.push(removed); save(); render(); toast("Transaksi dikembalikan ✅"); }
+      }});
     }));
 }
 function saveTx() {
+  const bal = walletBalance(form.walletId);
+  const needConfirm = !form.id && form.type !== "in" && Math.round(form.amount) > bal;
+  if (needConfirm) {
+    confirmDialog("Saldo tidak cukup?",
+      `Saldo ${walletName(form.walletId)} sekarang ${rpPlain(bal)}, lebih kecil dari nominal ${rpPlain(form.amount)}. Saldo akan jadi minus. Tetap simpan?`,
+      "Ya, tetap simpan", () => doSaveTx());
+    return;
+  }
+  doSaveTx();
+}
+function doSaveTx() {
   const data = {
     id: form.id || uid(), type: form.type, amount: Math.round(form.amount),
     walletId: form.walletId, toWalletId: form.type === "transfer" ? form.toWalletId : null,
@@ -378,6 +558,9 @@ function saveTx() {
   };
   if (form.id) state.transactions = state.transactions.map(t => t.id === form.id ? data : t);
   else state.transactions.push(data);
+  state.profile.lastWalletId = data.walletId;
+  if (data.type === "out") state.profile.lastCategoryOut = data.categoryId || "";
+  if (data.type === "in") state.profile.lastCategoryIn = data.categoryId || "";
   save();
   toast(form.id ? "Transaksi diperbarui ✅" : "Transaksi tersimpan ✅");
   const wasNew = !form.id;
@@ -412,14 +595,20 @@ function openCategoryManager(initialTab = "out") {
     const cats = state.categories.filter(c => c.type === tab);
     $("#catList", dlg).innerHTML = cats.length ? cats.map(c => `
       <div class="row-flex" style="margin-bottom:.55rem">
-        <span class="cat-ico" style="background:${c.color}" aria-hidden="true">${c.icon}</span>
+        <span class="cat-ico" style="background:${c.color}" aria-hidden="true">${esc(c.icon)}</span>
         <strong>${esc(c.name)}</strong><span class="spacer"></span>
         <button type="button" class="btn btn-sm" data-del-cat="${c.id}" aria-label="Hapus kategori ${esc(c.name)}">Hapus</button>
       </div>`).join("")
       : `<p class="muted">Belum ada kategori ${tab === "out" ? "pengeluaran" : "pemasukan"}. Tambahkan di atas.</p>`;
     $$("[data-del-cat]", dlg).forEach(b => b.addEventListener("click", () => {
-      state.categories = state.categories.filter(c => c.id !== b.dataset.delCat);
-      save(); draw(); if (page === "catat") renderCatatParts();
+      const cat = state.categories.find(c => c.id === b.dataset.delCat);
+      const used = state.transactions.filter(t => t.categoryId === b.dataset.delCat).length;
+      confirmDialog("Hapus kategori?",
+        `Kategori "${cat?.name || ""}" akan dihapus.${used ? ` ${used} transaksi akan jadi Tanpa kategori, nominalnya tidak berubah.` : ""}`,
+        "Ya, hapus", () => {
+          state.categories = state.categories.filter(c => c.id !== b.dataset.delCat);
+          save(); openCategoryManager(tab); if (page === "catat") renderCatatParts();
+        });
     }));
   }
   $$("[data-tab]", dlg).forEach(b => b.addEventListener("click", () => { tab = b.dataset.tab; draw(); }));
@@ -428,6 +617,8 @@ function openCategoryManager(initialTab = "out") {
   $("#addCat", dlg).addEventListener("click", () => {
     const name = $("#catName", dlg).value.trim();
     if (!name) { toast("Isi nama kategori dulu ya"); return; }
+    if (state.categories.some(c => c.type === tab && c.name.toLowerCase() === name.toLowerCase())) {
+      toast("Kategori dengan nama itu sudah ada"); return; }
     state.categories.push({ id: uid(), name, icon, color, type: tab });
     save(); $("#catName", dlg).value = ""; draw();
     if (page === "catat") renderCatatParts();
@@ -443,7 +634,13 @@ function viewRiwayat() {
   if (riwayatFilter.type !== "all") txs = txs.filter(t => t.type === riwayatFilter.type);
   if (riwayatFilter.wallet !== "all")
     txs = txs.filter(t => t.walletId === riwayatFilter.wallet || t.toWalletId === riwayatFilter.wallet);
+  const q = riwayatFilter.q.trim().toLowerCase();
+  if (q) txs = txs.filter(t => [t.title, categoryOf(t.categoryId)?.name, walletName(t.walletId),
+    t.toWalletId ? walletName(t.toWalletId) : "", String(t.amount)]
+    .join(" ").toLowerCase().includes(q));
   let html = `<h1>Riwayat</h1><p class="sub">Semua transaksi kamu, terbaru di atas. Ketuk untuk mengubah.</p>
+    <div class="field"><label for="riwayatSearch">Cari transaksi</label>
+      <input class="input" id="riwayatSearch" type="search" placeholder="mis. makan, gaji, DANA, 50000" value="${esc(riwayatFilter.q)}"></div>
     <div class="chips" role="group" aria-label="Filter jenis">
       ${[["all","Semua"],["in","Pemasukan"],["out","Pengeluaran"],["transfer","Transfer"]]
         .map(([v,l]) => `<button type="button" class="chip ${riwayatFilter.type===v?"active":""}" data-rf="${v}">${l}</button>`).join("")}
@@ -458,7 +655,14 @@ function viewRiwayat() {
   let lastDay = "";
   for (const t of txs) {
     const k = dayKey(t.at);
-    if (k !== lastDay) { html += `<div class="tx-group">${dayLabel(t.at)}</div>`; lastDay = k; }
+    if (k !== lastDay) {
+      const dayTx = txs.filter(x => dayKey(x.at) === k);
+      const din = sumType(dayTx, "in"), dout = sumType(dayTx, "out");
+      html += `<div class="tx-group"><span>${dayLabel(t.at)}</span><span class="spacer"></span>
+        <span class="pos">${din ? "+" + rp(din) : ""}</span>
+        <span class="neg">${dout ? "−" + rp(dout) : ""}</span></div>`;
+      lastDay = k;
+    }
     html += txRow(t);
   }
   return html + `</div>`;
@@ -466,6 +670,11 @@ function viewRiwayat() {
 function bindRiwayat() {
   $$("[data-rf]").forEach(b => b.addEventListener("click", () => { riwayatFilter.type = b.dataset.rf; render(); }));
   $("#riwayatWallet").addEventListener("change", e => { riwayatFilter.wallet = e.target.value; render(); });
+  $("#riwayatSearch").addEventListener("input", e => {
+    riwayatFilter.q = e.target.value;
+    const pos = e.target.selectionStart; render();
+    const input = $("#riwayatSearch"); input.focus(); input.setSelectionRange(pos, pos);
+  });
   bindTxRows();
 }
 
@@ -486,10 +695,49 @@ function viewDompet() {
       <button type="button" class="btn btn-sm" data-edit-wallet="${w.id}">Ubah</button>
       <button type="button" class="btn btn-sm" data-del-wallet="${w.id}" style="color:var(--red)">Hapus</button>
     </div></div>`).join("")}
-  <button type="button" class="btn btn-primary btn-block" id="addWallet">➕ Tambah dompet</button>`;
+  <button type="button" class="btn btn-primary btn-block" id="addWallet">➕ Tambah dompet</button>
+  <section class="card" style="margin-top:1.1rem" aria-label="Target tabungan">
+    <div class="row-flex"><h2 style="margin:0">🎯 Target tabungan</h2><span class="spacer"></span>
+      <button type="button" class="btn btn-sm" id="addGoal">➕ Target</button></div>
+    ${state.goals.length ? state.goals.map(g => {
+      const pct = Math.min(100, Math.round(g.saved / g.target * 100));
+      return `<div style="margin-top:1rem">
+        <div class="cat-report-head"><span>${esc(g.icon)} ${esc(g.name)}</span>
+          <span>${rp(g.saved)} / ${rp(g.target)} · ${pct}%</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, pct)}%;background:var(--green)"></div></div>
+        <div class="row-flex" style="margin-top:.5rem">
+          <button type="button" class="btn btn-sm" data-goal-add="${g.id}">➕ Nabung</button>
+          <button type="button" class="btn btn-sm" data-goal-del="${g.id}" style="color:var(--red)">Hapus</button>
+          ${g.saved >= g.target ? `<strong class="pos">Tercapai! 🎉</strong>` : `<span class="muted small">Kurang ${rp(g.target - g.saved)} lagi</span>`}
+        </div></div>`;
+    }).join("") : `<p class="muted" style="margin-top:.6rem">Belum ada target. Bikin target, misalnya buat HP baru atau dana darurat, lalu nabung sedikit-sedikit.</p>`}
+  </section>`;
 }
 function bindDompet() {
   $("#addWallet").addEventListener("click", () => openWalletDialog(null));
+  $("#addGoal").addEventListener("click", openGoalDialog);
+  $$("[data-goal-add]").forEach(b => b.addEventListener("click", () => {
+    const g = state.goals.find(x => x.id === b.dataset.goalAdd);
+    const dlg = openDialog(`<h2>Nabung ke ${esc(g.name)}</h2>
+      <div class="field"><label for="goalAmt">Nominal (Rp)</label>
+        <input class="input amount-input" id="goalAmt" type="text" inputmode="numeric" placeholder="0"></div>
+      <div class="row-flex"><button type="button" class="btn" data-no>Batal</button><span class="spacer"></span>
+      <button type="button" class="btn btn-primary" data-yes>Simpan</button></div>`, "Nabung");
+    const amt = $("#goalAmt", dlg);
+    amt.addEventListener("input", () => amt.value = fmtRibuan(parseNominal(amt.value)));
+    $("[data-no]", dlg).addEventListener("click", closeDialog);
+    $("[data-yes]", dlg).addEventListener("click", () => {
+      const v = parseNominal(amt.value);
+      if (!v) { toast("Isi nominal dulu ya"); return; }
+      g.saved += v; save(); closeDialog(); render();
+      toast(g.saved >= g.target ? "Target tercapai! 🎉" : "Tabungan bertambah ✅");
+    });
+  }));
+  $$("[data-goal-del]").forEach(b => b.addEventListener("click", () => {
+    const g = state.goals.find(x => x.id === b.dataset.goalDel);
+    confirmDialog("Hapus target?", `Target "${g.name}" akan dihapus. Catatan transaksi dan saldo dompet tidak berubah.`,
+      "Ya, hapus", () => { state.goals = state.goals.filter(x => x.id !== g.id); save(); render(); });
+  }));
   $$("[data-edit-wallet]").forEach(b => b.addEventListener("click", () =>
     openWalletDialog(state.wallets.find(w => w.id === b.dataset.editWallet))));
   $$("[data-del-wallet]").forEach(b => b.addEventListener("click", () => {
@@ -513,9 +761,10 @@ function openWalletDialog(wallet) {
     <div class="field"><label>Pilihan cepat</label><div class="chips" id="wPresets"></div></div>
     <div class="field"><label for="wName">Nama dompet</label>
       <input class="input" id="wName" type="text" placeholder="mis. BCA, DANA, Tunai" value="${esc(wallet?.name || "")}"></div>
-    ${wallet ? `<p class="muted small">Saldo berubah lewat transaksi. Untuk koreksi, catat pemasukan/pengeluaran.</p>`
-      : `<div class="field"><label for="wInitial">Saldo awal (Rp)</label>
-         <input class="input" id="wInitial" type="number" inputmode="numeric" min="0" placeholder="0"></div>`}
+    <div class="field"><label for="wInitial">Saldo awal (Rp)</label>
+      <input class="input" id="wInitial" type="text" inputmode="numeric" placeholder="0"
+        value="${wallet ? fmtRibuan(wallet.initial || 0) : ""}">
+      ${wallet ? `<p class="muted small">Mengubah saldo awal langsung mengubah saldo dompet ini, tanpa membuat transaksi.</p>` : ""}</div>
     <div class="field"><label>Warna</label><div class="color-row" id="wColors">
       ${COLORS.map(c => `<button type="button" class="swatch" data-color="${c}" style="background:${c}" aria-label="Pilih warna ${c}"></button>`).join("")}
     </div></div>
@@ -540,11 +789,42 @@ function openWalletDialog(wallet) {
   $("#wCancel", dlg).addEventListener("click", closeDialog);
   $("#wSave", dlg).addEventListener("click", () => {
     const name = $("#wName", dlg).value.trim();
-    if (wallet) Object.assign(wallet, { name, type, color });
-    else state.wallets.push({ id: uid(), name, type, color, initial: Math.max(0, Number($("#wInitial", dlg).value) || 0) });
+    if (state.wallets.some(w => w.id !== wallet?.id && w.name.toLowerCase() === name.toLowerCase())) {
+      toast("Dompet dengan nama itu sudah ada"); return; }
+    const initial = parseNominal($("#wInitial", dlg).value);
+    if (wallet) Object.assign(wallet, { name, type, color, initial });
+    else state.wallets.push({ id: uid(), name, type, color, initial });
     save(); closeDialog(); toast("Dompet tersimpan ✅"); render();
   });
   draw(); validate();
+}
+
+function openGoalDialog() {
+  let icon = "🎯";
+  const dlg = openDialog(`<h2>Target tabungan baru</h2>
+    <div class="field"><label for="goalName">Nama target</label>
+      <input class="input" id="goalName" type="text" placeholder="mis. HP baru, Dana darurat, Liburan"></div>
+    <div class="field"><label for="goalTarget">Target nominal (Rp)</label>
+      <input class="input amount-input" id="goalTarget" type="text" inputmode="numeric" placeholder="0"></div>
+    <div class="field"><label>Pilih ikon</label><div class="icon-row" id="goalIcons">
+      ${["🎯","📱","💻","🏍️","🏠","✈️","🎓","💍"].map(i =>
+        `<button type="button" class="icon-pick" data-icon="${i}" aria-label="Pilih ikon ${i}">${i}</button>`).join("")}
+    </div></div>
+    <div class="row-flex"><button type="button" class="btn" id="goalCancel">Batal</button><span class="spacer"></span>
+    <button type="button" class="btn btn-primary" id="goalSave">Simpan target</button></div>`, "Target tabungan baru");
+  const draw = () => $$("#goalIcons .icon-pick", dlg).forEach(b =>
+    b.classList.toggle("active", b.dataset.icon === icon));
+  $$("#goalIcons .icon-pick", dlg).forEach(b => b.addEventListener("click", () => { icon = b.dataset.icon; draw(); }));
+  const target = $("#goalTarget", dlg);
+  target.addEventListener("input", () => target.value = fmtRibuan(parseNominal(target.value)));
+  $("#goalCancel", dlg).addEventListener("click", closeDialog);
+  $("#goalSave", dlg).addEventListener("click", () => {
+    const name = $("#goalName", dlg).value.trim(), value = parseNominal(target.value);
+    if (!name || !value) { toast("Isi nama dan target nominal dulu ya"); return; }
+    state.goals.push({ id: uid(), name, icon, target: value, saved: 0 });
+    save(); closeDialog(); render(); toast("Target dibuat 🎯");
+  });
+  draw();
 }
 
 /* ---------- Laporan ---------- */
@@ -567,7 +847,7 @@ function laporanData() {
     const map = new Map();
     for (const t of txs.filter(t => t.type === type)) {
       const cat = categoryOf(t.categoryId);
-      const key = cat?.name || "Tanpa kategori";
+      const key = cat?.id || "tanpa-kategori";
       const cur = map.get(key) || { name: key, icon: cat?.icon || "🧾", color: cat?.color || "#EEE", total: 0 };
       cur.total += t.amount; map.set(key, cur);
     }
@@ -579,8 +859,9 @@ function laporanData() {
 function catBars(list, total, color) {
   if (!list.length) return "";
   return list.map(c => `<div class="cat-report">
-    <div class="cat-report-head"><span>${c.icon} ${esc(c.name)}</span><span>${rp(c.total)}</span></div>
-    <div class="bar-track"><div class="bar-fill" style="width:${total ? Math.max(3, c.total/total*100) : 0}%;background:${color}"></div></div>
+    <div class="cat-report-head"><span>${esc(c.icon)} ${esc(c.name)}</span>
+      <span>${rp(c.total)} <span class="muted small">${total ? Math.round(c.total / total * 100) : 0}%</span></span></div>
+    <div class="bar-track"><div class="bar-fill" style="width:${total ? Math.max(3, c.total/total*100) : 0}%;background:${c.color || color}"></div></div>
   </div>`).join("");
 }
 function viewLaporan() {
@@ -619,7 +900,83 @@ function viewLaporan() {
       ${d.inCats.length ? `<h3>Pemasukan</h3>${catBars(d.inCats, d.income, "var(--green)")}` : ""}
       ${!d.outCats.length && !d.inCats.length ? `<p class="muted">Hanya ada transfer pada periode ini.</p>` : ""}`
     : `<div class="empty">Belum ada transaksi pada periode ini.</div>`}
+  </section>
+  <section class="card" aria-label="Grafik 6 bulan terakhir">
+    <h2>6 bulan terakhir</h2>
+    <p class="muted small"><span class="pos">■</span> Pemasukan &nbsp; <span class="neg">■</span> Pengeluaran</p>
+    ${chart6MonthsHtml()}
+  </section>
+  <section class="card" aria-label="Anggaran bulan ini">
+    <div class="row-flex"><h2 style="margin:0">🎯 Anggaran bulan ini</h2><span class="spacer"></span>
+      <button type="button" class="btn btn-sm" id="manageBudget">Atur</button></div>
+    ${budgetListHtml()}
   </section>`;
+}
+function chart6MonthsHtml() {
+  const now = new Date(), months = [];
+  for (let i = 5; i >= 0; i--) {
+    const start = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const end = new Date(now.getFullYear(), now.getMonth() - i + 1, 1).getTime() - 1;
+    const txs = txInRange(start.getTime(), Math.min(end, Date.now() + 864e5), laporanState.wallet);
+    months.push({ label: new Intl.DateTimeFormat("id-ID", { month: "short" }).format(start),
+                  income: sumType(txs, "in"), expense: sumType(txs, "out") });
+  }
+  const max = Math.max(1, ...months.flatMap(m => [m.income, m.expense]));
+  return `<div class="chart6">${months.map(m => `<div class="chart-col">
+      <div class="chart-bars">
+        <div class="chart-bar chart-in" style="height:${Math.max(2, m.income / max * 100)}%" title="Pemasukan ${rpPlain(m.income)}"></div>
+        <div class="chart-bar chart-out" style="height:${Math.max(2, m.expense / max * 100)}%" title="Pengeluaran ${rpPlain(m.expense)}"></div>
+      </div><div class="chart-label">${m.label}</div>
+      <div class="chart-val pos">${m.income ? fmtRibuan(m.income) : ""}</div>
+      <div class="chart-val neg">${m.expense ? fmtRibuan(m.expense) : ""}</div>
+    </div>`).join("")}</div>`;
+}
+function monthOutByCategory() {
+  const now = new Date();
+  const txs = txInRange(new Date(now.getFullYear(), now.getMonth(), 1).getTime(), Date.now() + 864e5, "all");
+  const spent = {};
+  for (const t of txs) if (t.type === "out" && t.categoryId) spent[t.categoryId] = (spent[t.categoryId] || 0) + t.amount;
+  return spent;
+}
+function budgetListHtml() {
+  const entries = Object.entries(state.budgets || {});
+  if (!entries.length)
+    return `<p class="muted" style="margin-top:.6rem">Belum ada anggaran. Tekan Atur untuk membatasi pengeluaran per kategori, misalnya Makan maksimal Rp1.000.000 sebulan.</p>`;
+  const spent = monthOutByCategory();
+  return entries.map(([id, limit]) => {
+    const cat = categoryOf(id), used = spent[id] || 0, pct = Math.round(used / limit * 100);
+    const color = pct > 100 ? "var(--red)" : pct >= 80 ? "#f5a623" : "var(--green)";
+    return `<div style="margin-top:1rem">
+      <div class="cat-report-head"><span>${esc(cat?.icon || "🧾")} ${esc(cat?.name || "Kategori terhapus")}</span>
+        <span>${rp(used)} / ${rp(limit)} · ${pct}%</span></div>
+      <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.max(3, pct))}%;background:${color}"></div></div>
+      <p class="muted small">${pct > 100 ? `⚠️ Lewat ${rp(used - limit)} dari anggaran.` :
+        pct >= 80 ? `⏳ Hampir habis, sisa ${rp(limit - used)}.` : `Sisa ${rp(limit - used)}.`}</p>
+    </div>`;
+  }).join("");
+}
+function openBudgetManager() {
+  const cats = state.categories.filter(c => c.type === "out");
+  const dlg = openDialog(`<h2>Atur anggaran bulanan</h2>
+    <p class="muted">Isi batas pengeluaran per kategori untuk sebulan. Kosongkan atau isi 0 untuk menghapus anggaran kategori itu.</p>
+    ${cats.map(c => `<div class="field"><label for="budget-${c.id}">${esc(c.icon)} ${esc(c.name)}</label>
+      <input class="input" id="budget-${c.id}" type="text" inputmode="numeric" placeholder="0"
+        value="${fmtRibuan(state.budgets[c.id] || 0)}"></div>`).join("")}
+    <div class="row-flex"><button type="button" class="btn" id="budgetCancel">Batal</button><span class="spacer"></span>
+    <button type="button" class="btn btn-primary" id="budgetSave">Simpan anggaran</button></div>`, "Atur anggaran");
+  cats.forEach(c => {
+    const input = $(`#budget-${c.id}`, dlg);
+    input.addEventListener("input", () => input.value = fmtRibuan(parseNominal(input.value)));
+  });
+  $("#budgetCancel", dlg).addEventListener("click", closeDialog);
+  $("#budgetSave", dlg).addEventListener("click", () => {
+    const budgets = {};
+    for (const c of cats) {
+      const v = parseNominal($(`#budget-${c.id}`, dlg).value);
+      if (v > 0) budgets[c.id] = v;
+    }
+    state.budgets = budgets; save(); closeDialog(); render(); toast("Anggaran tersimpan 🎯");
+  });
 }
 function download(name, content, type) {
   const a = document.createElement("a");
@@ -637,7 +994,7 @@ function exportCsv() {
     walletName(t.walletId), t.toWalletId ? walletName(t.toWalletId) : "", t.amount,
   ]);
   const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
-  download("laporan-natakas.csv", "﻿" + csv, "text/csv;charset=utf-8");
+  download(`laporan-natakas-${dayKey(new Date().toISOString())}.csv`, "﻿" + csv, "text/csv;charset=utf-8");
   toast("CSV diunduh ✅");
 }
 function exportPdf() {
@@ -645,14 +1002,14 @@ function exportPdf() {
   $("#printArea").innerHTML = `<h1>Laporan NataKas</h1>
     <p>Periode: ${esc({month:"Bulan ini","30d":"30 hari",year:"Tahun ini",custom:"Custom"}[laporanState.period])}
     · Dicetak ${fmtDateTime(new Date().toISOString())}</p>
-    <p><strong>Pemasukan:</strong> ${rpPlain(d.income)} &nbsp; <strong>Pengeluaran:</strong> ${rpPlain(d.expense)}
-    &nbsp; <strong>Selisih:</strong> ${rpPlain(d.income - d.expense)}</p>
+    <p><strong>Pemasukan:</strong> ${rp(d.income)} &nbsp; <strong>Pengeluaran:</strong> ${rp(d.expense)}
+    &nbsp; <strong>Selisih:</strong> ${rp(d.income - d.expense)}</p>
     <table><thead><tr><th>Tanggal</th><th>Jenis</th><th>Kategori</th><th>Judul</th><th>Dompet</th><th>Nominal</th></tr></thead>
     <tbody>${d.txs.map(t => `<tr><td>${fmtDateTime(t.at)}</td>
       <td>${t.type==="in"?"Pemasukan":t.type==="out"?"Pengeluaran":"Transfer"}</td>
       <td>${esc(categoryOf(t.categoryId)?.name || "-")}</td><td>${esc(t.title || "-")}</td>
       <td>${esc(walletName(t.walletId))}${t.toWalletId ? " → " + esc(walletName(t.toWalletId)) : ""}</td>
-      <td>${rpPlain(t.amount)}</td></tr>`).join("") || `<tr><td colspan="6">Tidak ada transaksi.</td></tr>`}
+      <td>${rp(t.amount)}</td></tr>`).join("") || `<tr><td colspan="6">Tidak ada transaksi.</td></tr>`}
     </tbody></table>
     <p>Pilih "Simpan sebagai PDF" pada jendela cetak untuk menyimpan file PDF.</p>`;
   window.print();
@@ -664,6 +1021,7 @@ function bindLaporan() {
   $("#laporanWallet").addEventListener("change", e => { laporanState.wallet = e.target.value; render(); });
   $("#fromDate")?.addEventListener("change", e => { laporanState.from = e.target.value; render(); });
   $("#toDate")?.addEventListener("change", e => { laporanState.to = e.target.value; render(); });
+  $("#manageBudget")?.addEventListener("click", openBudgetManager);
   $("#exportCsv").addEventListener("click", exportCsv);
   $("#exportPdf").addEventListener("click", exportPdf);
 }
@@ -712,6 +1070,30 @@ function viewProfil() {
       <label class="switch"><input type="checkbox" id="notifToggle" ${p.notif ? "checked" : ""} aria-label="Aktifkan notifikasi"><span class="track"></span></label></div>
   </section>
   <section class="card">
+    <h2>Tampilan & keamanan</h2>
+    <div class="field"><label for="themeSel">Mode tampilan</label>
+      <select class="input" id="themeSel">
+        <option value="auto" ${p.theme === "auto" ? "selected" : ""}>Ikuti HP (otomatis)</option>
+        <option value="light" ${p.theme === "light" ? "selected" : ""}>Terang</option>
+        <option value="dark" ${p.theme === "dark" ? "selected" : ""}>Gelap 🌙</option>
+      </select></div>
+    <div class="row-flex"><div style="flex:1"><strong>Kunci PIN</strong><br>
+      <span class="muted small">${p.pinHash ? "PIN aktif. Aplikasi terkunci tiap dibuka ulang." :
+        "Kunci aplikasi dengan PIN 4-6 angka. Ekspor cadangan dulu ya, PIN lupa tidak bisa dipulihkan."}</span></div>
+      <button type="button" class="btn" id="pinBtn">${p.pinHash ? "Ubah / hapus PIN" : "Pasang PIN"}</button></div>
+  </section>
+  <section class="card">
+    <div class="row-flex"><h2 style="margin:0">🔁 Transaksi berulang</h2><span class="spacer"></span>
+      <button type="button" class="btn btn-sm" id="addRecurring">➕ Tambah</button></div>
+    ${state.recurring.length ? state.recurring.map(r => `<div class="row-flex" style="margin-top:.8rem">
+        <span class="${r.type === "in" ? "pos" : "neg"}" style="font-weight:900">${r.type === "in" ? "+" : "−"}${rp(r.amount)}</span>
+        <span style="flex:1"><strong>${esc(r.title || categoryOf(r.categoryId)?.name || "Berulang")}</strong><br>
+        <span class="muted small">${r.freq === "weekly" ? "Tiap minggu" : "Tiap bulan"} · berikutnya ${fmtDate(r.nextAt)} · ${esc(walletName(r.walletId))}</span></span>
+        <button type="button" class="btn btn-sm" data-rec-del="${r.id}" style="color:var(--red)">Hapus</button>
+      </div>`).join("")
+      : `<p class="muted" style="margin-top:.6rem">Untuk gaji, langganan, atau cicilan yang rutin. Tercatat otomatis saat jatuh tempo.</p>`}
+  </section>
+  <section class="card">
     <h2>Tutorial</h2>
     <p class="muted">Jalankan lagi panduan interaktifnya kapan pun, datamu tidak akan hilang.</p>
     <button type="button" class="btn btn-primary" id="replayTutorial">▶️ Ulangi tutorial</button>
@@ -741,8 +1123,18 @@ function bindProfil() {
     } else toast(e.target.checked ? "Pengingat aktif ✅" : "Pengingat mati");
   });
   $("#replayTutorial").addEventListener("click", () => { go("beranda"); startTutorial(true); });
+  $("#themeSel").addEventListener("change", e => {
+    state.profile.theme = e.target.value; save(); applyTheme(); toast("Tampilan diubah ✅");
+  });
+  $("#pinBtn").addEventListener("click", openPinDialog);
+  $("#addRecurring").addEventListener("click", openRecurringDialog);
+  $$("[data-rec-del]").forEach(b => b.addEventListener("click", () => {
+    state.recurring = state.recurring.filter(r => r.id !== b.dataset.recDel);
+    save(); render(); toast("Transaksi berulang dihapus");
+  }));
   $("#exportJson").addEventListener("click", () => {
-    download("natakas-cadangan.json", JSON.stringify(state, null, 2), "application/json");
+    state.profile.lastExportAt = new Date().toISOString(); save();
+    download(`natakas-cadangan-${dayKey(new Date().toISOString())}.json`, JSON.stringify(state, null, 2), "application/json");
     toast("Cadangan diunduh ✅");
   });
   $("#importFile").addEventListener("change", e => {
@@ -751,11 +1143,126 @@ function bindProfil() {
       const data = JSON.parse(text);
       if (!Array.isArray(data.wallets) || !Array.isArray(data.transactions)) throw new Error("format");
       confirmDialog("Impor data?", "Data saat ini akan diganti dengan isi file cadangan.", "Ya, impor", () => {
-        state = { ...seedState(), ...data, profile: { name: "", hideAmounts: false, notif: false, ...(data.profile || {}) } }; save(); renderNav(); go("beranda"); toast("Data berhasil diimpor ✅");
+        state = normalizeState(data); save(); renderNav(); go("beranda"); toast("Data berhasil diimpor ✅");
       });
     }).catch(() => toast("File cadangan tidak valid"));
     e.target.value = "";
   });
+}
+
+function openPinDialog() {
+  const has = !!state.profile.pinHash;
+  const dlg = openDialog(`<h2>${has ? "Ubah / hapus PIN" : "Pasang PIN"}</h2>
+    <p class="muted">PIN 4-6 angka. PIN hanya tersimpan sebagai kode acak di HP ini, tidak dikirim ke mana pun.
+    <strong>Kalau lupa, data tidak bisa dibuka lagi</strong> kecuali dari file cadangan JSON. Ekspor cadangan dulu sebelum pasang PIN ya.</p>
+    ${has ? `<div class="field"><label for="pinOld">PIN lama</label>
+      <input class="input" id="pinOld" type="password" inputmode="numeric" maxlength="6"></div>` : ""}
+    <div class="field"><label for="pinNew">PIN baru (kosongkan untuk menghapus)</label>
+      <input class="input" id="pinNew" type="password" inputmode="numeric" maxlength="6" placeholder="4-6 angka"></div>
+    <div class="field"><label for="pinNew2">Ulangi PIN baru</label>
+      <input class="input" id="pinNew2" type="password" inputmode="numeric" maxlength="6"></div>
+    <div class="row-flex"><button type="button" class="btn" data-no>Batal</button><span class="spacer"></span>
+    <button type="button" class="btn btn-primary" data-yes>Simpan</button></div>`, "PIN");
+  $("[data-no]", dlg).addEventListener("click", closeDialog);
+  $("[data-yes]", dlg).addEventListener("click", async () => {
+    if (has && await hashPin($("#pinOld", dlg).value.trim()) !== state.profile.pinHash) {
+      toast("PIN lama salah"); return;
+    }
+    const pin = $("#pinNew", dlg).value.trim(), pin2 = $("#pinNew2", dlg).value.trim();
+    if (pin && (!/^\d{4,6}$/.test(pin) || pin !== pin2)) {
+      toast("PIN harus 4-6 angka dan sama di kedua kolom"); return;
+    }
+    state.profile.pinHash = pin ? await hashPin(pin) : "";
+    pinUnlocked = true; save(); closeDialog(); render();
+    toast(pin ? "PIN terpasang 🔒" : "PIN dihapus");
+  });
+}
+function openRecurringDialog() {
+  const dlg = openDialog(`<h2>Transaksi berulang baru</h2>
+    <div class="field"><label for="recType">Jenis</label>
+      <select class="input" id="recType"><option value="out">Pengeluaran</option><option value="in">Pemasukan</option></select></div>
+    <div class="field"><label for="recAmt">Nominal (Rp)</label>
+      <input class="input amount-input" id="recAmt" type="text" inputmode="numeric" placeholder="0"></div>
+    <div class="field"><label for="recTitle">Judul</label>
+      <input class="input" id="recTitle" type="text" placeholder="mis. Gaji, Netflix, Cicilan motor"></div>
+    <div class="field"><label for="recWallet">Dompet</label>
+      <select class="input" id="recWallet">${walletOptions(state.wallets[0]?.id)}</select></div>
+    <div class="field"><label for="recCat">Kategori</label><select class="input" id="recCat"></select></div>
+    <div class="grid-2">
+      <div class="field"><label for="recFreq">Pengulangan</label>
+        <select class="input" id="recFreq"><option value="monthly">Tiap bulan</option><option value="weekly">Tiap minggu</option></select></div>
+      <div class="field"><label for="recDate">Mulai tanggal</label>
+        <input class="input" id="recDate" type="date" value="${dayKey(new Date().toISOString())}"></div>
+    </div>
+    <div class="row-flex"><button type="button" class="btn" data-no>Batal</button><span class="spacer"></span>
+    <button type="button" class="btn btn-primary" data-yes>Simpan</button></div>`, "Transaksi berulang baru");
+  const amt = $("#recAmt", dlg);
+  amt.addEventListener("input", () => amt.value = fmtRibuan(parseNominal(amt.value)));
+  const fillCats = () => {
+    const type = $("#recType", dlg).value;
+    $("#recCat", dlg).innerHTML = state.categories.filter(c => c.type === type)
+      .map(c => `<option value="${c.id}">${esc(c.icon)} ${esc(c.name)}</option>`).join("");
+  };
+  $("#recType", dlg).addEventListener("change", fillCats); fillCats();
+  $("[data-no]", dlg).addEventListener("click", closeDialog);
+  $("[data-yes]", dlg).addEventListener("click", () => {
+    const amount = parseNominal(amt.value);
+    if (!amount) { toast("Isi nominal dulu ya"); return; }
+    const dateVal = $("#recDate", dlg).value;
+    const nextAt = dateVal ? new Date(dateVal + "T00:01:00").toISOString() : new Date().toISOString();
+    state.recurring.push({ id: uid(), type: $("#recType", dlg).value, amount,
+      walletId: $("#recWallet", dlg).value, categoryId: $("#recCat", dlg).value || null,
+      title: $("#recTitle", dlg).value.trim(), freq: $("#recFreq", dlg).value, nextAt });
+    save(); closeDialog(); runRecurring(); render(); toast("Transaksi berulang dibuat 🔁");
+  });
+}
+
+/* ---------- kalkulator ---------- */
+let calcExpr = "";
+function calcEvaluate(expr) {
+  const clean = String(expr).replace(/×/g, "*").replace(/÷/g, "/").replace(/,/g, ".")
+    .replace(/%/g, "/100");
+  if (!/^[0-9+\-*/.() ]+$/.test(clean) || !clean.trim()) return null;
+  try {
+    const v = Function('"use strict"; return (' + clean + ")")();
+    return Number.isFinite(v) ? Math.round(v) : null;
+  } catch { return null; }
+}
+function openCalculator(onUse) {
+  calcExpr = "";
+  const keys = ["C","⌫","%","÷","7","8","9","×","4","5","6","−","1","2","3","+","0","000",".","="];
+  const dlg = openDialog(`<h2>🧮 Kalkulator</h2>
+    <div class="calc-display" id="calcDisplay" aria-live="polite">0</div>
+    <div class="calc-result muted" id="calcResult"></div>
+    <div class="calc-grid">
+      ${keys.map(k => `<button type="button" class="calc-key ${"÷×−+%".includes(k) ? "calc-op" : ""} ${k === "=" ? "calc-eq" : ""} ${k === "C" ? "calc-clear" : ""}" data-calc="${k}">${k}</button>`).join("")}
+    </div>
+    <button type="button" class="btn btn-primary btn-block" id="calcUse" style="margin-top:1rem">Pakai sebagai nominal</button>
+    <button type="button" class="btn btn-block" id="calcClose" style="margin-top:.6rem">Tutup</button>`, "Kalkulator");
+  const draw = () => {
+    $("#calcDisplay", dlg).textContent = calcExpr || "0";
+    const v = calcEvaluate(calcExpr);
+    $("#calcResult", dlg).textContent = v !== null && calcExpr ? "= " + rpPlain(v) : "";
+  };
+  $$("[data-calc]", dlg).forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.calc;
+    if (k === "C") calcExpr = "";
+    else if (k === "⌫") calcExpr = calcExpr.slice(0, -1);
+    else if (k === "=") { const v = calcEvaluate(calcExpr); if (v !== null) calcExpr = String(v); }
+    else calcExpr += k === "−" ? "-" : k;
+    draw();
+  }));
+  $("#calcUse", dlg).addEventListener("click", () => {
+    const v = calcEvaluate(calcExpr);
+    if (v === null || v <= 0) { toast("Hitung dulu sampai hasilnya lebih dari 0 ya"); return; }
+    closeDialog();
+    if (onUse) onUse(v);
+    else { catatPreset = { type: "out", editId: null }; go("catat");
+      form.amount = v; const amt = $("#amountInput");
+      if (amt) { amt.value = fmtRibuan(v); validateCatat(); } }
+  });
+  $("#calcClose", dlg).addEventListener("click", closeDialog);
+  draw();
 }
 
 /* ---------- render utama ---------- */
@@ -922,6 +1429,11 @@ $("#avatarBtn").addEventListener("click", () => go("profil"));
 $("#installBtn").addEventListener("click", () => {
   toast("Di browser HP: menu ⋮ → Tambahkan ke layar utama");
 });
+applyTheme();
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", applyTheme);
+runRecurring();
 renderNav();
 render();
-if (!state.tutorialDone) setTimeout(() => startTutorial(false), 600);
+$("#calcTopBtn")?.addEventListener("click", () => openCalculator(null));
+if (state.profile.pinHash && !pinUnlocked) showPinLock();
+else if (!state.tutorialDone) setTimeout(() => startTutorial(false), 600);

@@ -70,3 +70,17 @@ README.md    — dokumen ini
 ## Lisensi
 
 Bebas dipakai, diubah, dan dibagikan. Selamat mencatat! 💪
+
+## Penyempurnaan 22 Desember 2026
+
+- Nominal otomatis berformat ribuan (15.000), ingat dompet/kategori terakhir,
+  peringatan saldo tidak cukup, hapus transaksi bisa diurungkan.
+- Kalkulator di dalam aplikasi (tombol 🧮 di atas dan di kolom nominal);
+  hasilnya bisa langsung dipakai sebagai nominal transaksi.
+- Riwayat bisa dicari, total pemasukan/pengeluaran per hari.
+- Laporan: grafik 6 bulan, persen per kategori, anggaran bulanan per kategori
+  dengan peringatan 80% dan lewat anggaran.
+- Target tabungan di menu Dompet, transaksi berulang mingguan/bulanan,
+  mode gelap, kunci PIN, pengingat cadangan, nama file ekspor bertanggal.
+- Data lama tetap terbaca (migrasi otomatis), file impor divalidasi dan
+  dibersihkan sebelum disimpan.
