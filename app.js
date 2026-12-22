@@ -174,6 +174,7 @@ function normalizeState(raw) {
                    walletId: r.walletId ? String(r.walletId) : null,
                    categoryId: r.categoryId ? String(r.categoryId) : null,
                    title: String(r.title || ""), freq: r.freq === "weekly" ? "weekly" : "monthly",
+                   day: Math.min(31, Math.max(1, safeAmount(r.day) || new Date(r.nextAt).getDate())),
                    nextAt: new Date(r.nextAt).toISOString() })),
     debts,
   };
@@ -235,7 +236,13 @@ function runRecurring() {
       state.transactions.push({ id: uid(), type: r.type, amount: r.amount, walletId: r.walletId,
         toWalletId: null, categoryId: r.categoryId, title: r.title || "Transaksi berulang", at: r.nextAt });
       const d = new Date(r.nextAt);
-      if (r.freq === "weekly") d.setDate(d.getDate() + 7); else d.setMonth(d.getMonth() + 1);
+      if (r.freq === "weekly") d.setDate(d.getDate() + 7);
+      else {
+        const day = r.day || d.getDate();
+        d.setDate(1); d.setMonth(d.getMonth() + 1);
+        const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+        d.setDate(Math.min(day, lastDay));
+      }
       r.nextAt = d.toISOString(); created++;
     }
   }
@@ -563,7 +570,7 @@ function viewCatat() {
 }
 function walletOptions(selected) {
   return state.wallets.map(w =>
-    `<option value="${w.id}" ${w.id===selected?"selected":""}>${esc(w.name)} · ${rpPlain(walletBalance(w.id))}</option>`).join("");
+    `<option value="${w.id}" ${w.id===selected?"selected":""}>${esc(w.name)} · ${rp(walletBalance(w.id))}</option>`).join("");
 }
 function renderCatatParts() {
   $$("#typeSeg button").forEach(b => {
@@ -697,7 +704,7 @@ function doSaveTx() {
 
 /* kelola kategori */
 function openCategoryManager(initialTab = "out") {
-  let tab = initialTab, color = COLORS[0], iconKey = CAT_ICONS[0];
+  let tab = initialTab, color = COLORS[0], iconKey = CAT_ICONS[0], editingId = null;
   const dlg = openDialog(`<h2>Kelola kategori</h2>
     <div class="seg" role="group" aria-label="Jenis kategori">
       <button type="button" data-tab="out">Pengeluaran</button>
@@ -705,13 +712,15 @@ function openCategoryManager(initialTab = "out") {
     </div>
     <div class="field"><label for="catName">Nama kategori baru</label>
       <input class="input" id="catName" type="text" placeholder="mis. Makan, Gaji, Transport"></div>
+    <p class="muted small" id="catEditNote" hidden></p>
     <div class="field"><label>Pilih warna</label><div class="color-row" id="catColors">
       ${COLORS.map(c => `<button type="button" class="swatch" data-color="${c}" style="background:${c}" aria-label="Pilih warna ${c}"></button>`).join("")}
     </div></div>
     <div class="field"><label>Pilih ikon</label><div class="icon-row" id="catIcons">
       ${CAT_ICONS.map(i => `<button type="button" class="icon-pick" data-icon="${i}" aria-label="Pilih ikon ${i}">${icon(i)}</button>`).join("")}
     </div></div>
-    <button type="button" class="btn btn-primary btn-block" id="addCat">Tambah</button>
+    <div class="row-flex"><button type="button" class="btn btn-primary" id="addCat" style="flex:1">Tambah</button>
+    <button type="button" class="btn" id="cancelEditCat" hidden>Batal ubah</button></div>
     <div id="catList" style="margin-top:1.1rem"></div>
     <button type="button" class="btn btn-block" id="closeCat" style="margin-top:.8rem">Tutup</button>`, "Kelola kategori");
   function draw() {
@@ -723,9 +732,22 @@ function openCategoryManager(initialTab = "out") {
       <div class="row-flex" style="margin-bottom:.55rem">
         <span class="cat-ico" style="background:${c.color}" aria-hidden="true">${icon(c.icon)}</span>
         <strong>${esc(c.name)}</strong><span class="spacer"></span>
+        <button type="button" class="btn btn-sm" data-edit-cat="${c.id}" aria-label="Ubah kategori ${esc(c.name)}">Ubah</button>
         <button type="button" class="btn btn-sm" data-del-cat="${c.id}" aria-label="Hapus kategori ${esc(c.name)}">Hapus</button>
       </div>`).join("")
       : `<p class="muted">Belum ada kategori ${tab === "out" ? "pengeluaran" : "pemasukan"}. Tambahkan di atas.</p>`;
+    $$("[data-edit-cat]", dlg).forEach(b => b.addEventListener("click", () => {
+      const cat = state.categories.find(c => c.id === b.dataset.editCat);
+      if (!cat) return;
+      editingId = cat.id; color = cat.color; iconKey = cat.icon;
+      $("#catName", dlg).value = cat.name;
+      $("#addCat", dlg).textContent = "Simpan perubahan";
+      $("#cancelEditCat", dlg).hidden = false;
+      const note = $("#catEditNote", dlg);
+      note.hidden = false;
+      note.textContent = `Mengubah kategori "${cat.name}". Transaksi lama ikut memakai nama, warna, dan ikon baru.`;
+      draw(); $("#catName", dlg).focus();
+    }));
     $$("[data-del-cat]", dlg).forEach(b => b.addEventListener("click", () => {
       const cat = state.categories.find(c => c.id === b.dataset.delCat);
       const used = state.transactions.filter(t => t.categoryId === b.dataset.delCat).length;
@@ -733,18 +755,36 @@ function openCategoryManager(initialTab = "out") {
         `Kategori "${cat?.name || ""}" akan dihapus.${used ? ` ${used} transaksi akan jadi Tanpa kategori, nominalnya tidak berubah.` : ""}`,
         "Ya, hapus", () => {
           state.categories = state.categories.filter(c => c.id !== b.dataset.delCat);
+          if (state.budgets) delete state.budgets[b.dataset.delCat];
           save(); openCategoryManager(tab); if (page === "catat") renderCatatParts();
         });
     }));
   }
-  $$("[data-tab]", dlg).forEach(b => b.addEventListener("click", () => { tab = b.dataset.tab; draw(); }));
+  const resetCatForm = () => {
+    editingId = null; $("#catName", dlg).value = "";
+    $("#addCat", dlg).textContent = "Tambah";
+    $("#cancelEditCat", dlg).hidden = true;
+    $("#catEditNote", dlg).hidden = true;
+  };
+  $$("[data-tab]", dlg).forEach(b => b.addEventListener("click", () => {
+    tab = b.dataset.tab; resetCatForm(); draw();
+  }));
   $$("#catColors .swatch", dlg).forEach(b => b.addEventListener("click", () => { color = b.dataset.color; draw(); }));
   $$("#catIcons .icon-pick", dlg).forEach(b => b.addEventListener("click", () => { iconKey = b.dataset.icon; draw(); }));
+  $("#cancelEditCat", dlg).addEventListener("click", () => { resetCatForm(); draw(); });
   $("#addCat", dlg).addEventListener("click", () => {
     const name = $("#catName", dlg).value.trim();
     if (!name) { toast("Isi nama kategori dulu ya"); return; }
-    if (state.categories.some(c => c.type === tab && c.name.toLowerCase() === name.toLowerCase())) {
+    if (state.categories.some(c => c.id !== editingId && c.type === tab && c.name.toLowerCase() === name.toLowerCase())) {
       toast("Kategori dengan nama itu sudah ada"); return; }
+    if (editingId) {
+      const cat = state.categories.find(c => c.id === editingId);
+      if (cat) Object.assign(cat, { name, icon: iconKey, color });
+      save(); resetCatForm(); draw();
+      if (page === "catat") renderCatatParts();
+      toast("Kategori diperbarui");
+      return;
+    }
     state.categories.push({ id: uid(), name, icon: iconKey, color, type: tab });
     save(); $("#catName", dlg).value = ""; draw();
     if (page === "catat") renderCatatParts();
@@ -888,7 +928,13 @@ function viewRiwayat() {
     const k = dayKey(t.at);
     if (k !== lastDay) {
       const dayTx = txs.filter(x => dayKey(x.at) === k);
-      const din = sumType(dayTx, "in"), dout = expenseTotal(dayTx);
+      const wf = riwayatFilter.wallet;
+      const din = wf === "all" ? sumType(dayTx, "in") : dayTx.reduce((sum, t) =>
+        sum + (t.type === "in" && t.walletId === wf ? t.amount :
+               t.type === "transfer" && t.toWalletId === wf ? t.amount : 0), 0);
+      const dout = wf === "all" ? expenseTotal(dayTx) : dayTx.reduce((sum, t) =>
+        sum + (t.type === "out" && t.walletId === wf ? t.amount :
+               t.type === "transfer" && t.walletId === wf ? t.amount + (t.adminFee || 0) : 0), 0);
       html += `<div class="tx-group"><span>${dayLabel(t.at)}</span><span class="spacer"></span>
         <span class="pos">${din ? "+" + rp(din) : ""}</span>
         <span class="neg">${dout ? "−" + rp(dout) : ""}</span></div>`;
@@ -975,6 +1021,10 @@ function bindDompet() {
     const w = state.wallets.find(x => x.id === b.dataset.delWallet);
     const used = state.transactions.some(t => t.walletId === w.id || t.toWalletId === w.id);
     if (used) { toast("Dompet ini punya transaksi, jadi tidak bisa dihapus"); return; }
+    const usedRef = (state.debts || []).some(d => d.walletId === w.id ||
+        (d.payments || []).some(x => x.walletId === w.id)) ||
+      (state.recurring || []).some(r => r.walletId === w.id);
+    if (usedRef) { toast("Dompet ini dipakai hutang/piutang atau transaksi berulang, jadi tidak bisa dihapus"); return; }
     if (state.wallets.length <= 1) { toast("Minimal harus ada 1 dompet"); return; }
     confirmDialog("Hapus dompet?", `Dompet "${w.name}" akan dihapus permanen.`, "Ya, hapus", () => {
       state.wallets = state.wallets.filter(x => x.id !== w.id);
@@ -1401,7 +1451,12 @@ function exportCsv() {
     walletName(t.walletId), t.toWalletId ? walletName(t.toWalletId) : "", t.amount,
     t.adminFee || 0, t.photos?.length || 0,
   ]);
-  const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const csvCell = v => {
+    let text = String(v);
+    if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+    return `"${text.replace(/"/g, '""')}"`;
+  };
+  const csv = rows.map(r => r.map(csvCell).join(",")).join("\n");
   download(`laporan-natakas-${dayKey(new Date().toISOString())}.csv`, "﻿" + csv, "text/csv;charset=utf-8");
   toast("CSV diunduh");
 }
@@ -1646,7 +1701,8 @@ function openRecurringDialog() {
     const nextAt = dateVal ? new Date(dateVal + "T00:01:00").toISOString() : new Date().toISOString();
     state.recurring.push({ id: uid(), type: $("#recType", dlg).value, amount,
       walletId: $("#recWallet", dlg).value, categoryId: $("#recCat", dlg).value || null,
-      title: $("#recTitle", dlg).value.trim(), freq: $("#recFreq", dlg).value, nextAt });
+      title: $("#recTitle", dlg).value.trim(), freq: $("#recFreq", dlg).value,
+      day: new Date(nextAt).getDate(), nextAt });
     save(); closeDialog(); runRecurring(); render(); toast("Transaksi berulang dibuat");
   });
 }
@@ -1676,7 +1732,9 @@ function openCalculator(onUse) {
   const draw = () => {
     $("#calcDisplay", dlg).textContent = calcExpr || "0";
     const v = calcEvaluate(calcExpr);
-    $("#calcResult", dlg).textContent = v !== null && calcExpr ? "= " + rpPlain(v) : "";
+    $("#calcResult", dlg).textContent = /÷\s*0(?![0-9.])/.test(calcExpr)
+      ? "Tidak bisa dibagi 0"
+      : v !== null && calcExpr ? "= " + rpPlain(v) : "";
   };
   $$("[data-calc]", dlg).forEach(b => b.addEventListener("click", () => {
     const k = b.dataset.calc;
